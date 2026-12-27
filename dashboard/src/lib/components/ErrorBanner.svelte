@@ -3,15 +3,27 @@
 
   let {
     sync = null,
+    interrupted = false,
+    actionError = null,
+    reconcileCount = null,
     onReplaceViewer,
   }: {
     sync?: SyncMeta | null;
+    interrupted?: boolean;
+    actionError?: string | null;
+    reconcileCount?: number | null;
     onReplaceViewer: () => void;
   } = $props();
 
   const failedCount = $derived(sync?.summary?.failed ?? 0);
-  const reconcileCount = $derived(sync?.summary?.reconcileMismatch ?? 0);
+  const mismatchCount = $derived(
+    reconcileCount ?? sync?.summary?.reconcileMismatch ?? 0,
+  );
 </script>
+
+{#if actionError}
+  <div class="banner error" role="alert">{actionError}</div>
+{/if}
 
 {#if sync?.errorCode === 'not-logged-in'}
   <div class="banner error" role="alert">
@@ -26,6 +38,16 @@
       Replace local data with @{sync.currentViewer.username}
     </button>
   </div>
+{:else if sync?.state === 'error'}
+  <div class="banner error" role="alert">
+    {sync.errorMessage || 'Sync failed. Check your connection and try again.'}
+  </div>
+{/if}
+
+{#if interrupted && sync?.state !== 'error'}
+  <div class="banner error" role="alert">
+    The last sync was interrupted. Sync again to finish updating your stats.
+  </div>
 {/if}
 
 {#if sync?.state === 'partial'}
@@ -34,9 +56,9 @@
   </div>
 {/if}
 
-{#if reconcileCount > 0}
+{#if mismatchCount > 0}
   <div class="banner warning" role="status">
-    {reconcileCount} {reconcileCount === 1 ? 'story has' : 'stories have'} incomplete daily history.
+    {mismatchCount} {mismatchCount === 1 ? 'story has' : 'stories have'} incomplete daily history.
   </div>
 {/if}
 

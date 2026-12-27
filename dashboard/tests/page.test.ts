@@ -72,4 +72,45 @@ describe('dashboard page', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Stories' }));
     expect(container.querySelector(`[data-article-id="a1"][data-day="${todayDay}"]`)).toBeNull();
   });
+
+  it('shows a request-failed sync error banner instead of treating the attempt as a sync', async () => {
+    const failedMeta = { ...doneMeta, state: 'error', errorCode: 'request-failed', errorMessage: 'Medium request failed', summary: null };
+    const data = { articles: [], dailyStats: [], viewer: { name: 'Ion Utale', username: 'ion-utale' }, sync: failedMeta };
+    loadDashboardData.mockResolvedValue(data);
+    getSyncStatus.mockResolvedValue({ running: false, interrupted: false, processed: 0, total: 0, currentTitle: null, meta: failedMeta });
+    render(Page);
+    expect(await screen.findByText('Medium request failed')).toBeInTheDocument();
+    expect(screen.getByText('Last sync failed')).toBeInTheDocument();
+    await waitFor(() => expect(syncNow).not.toHaveBeenCalled());
+  });
+
+  it('surfaces a rejected sync action as a visible error', async () => {
+    loadDashboardData.mockResolvedValue({ articles: [], dailyStats: [], viewer: { name: 'Ion Utale', username: 'ion-utale' }, sync: null });
+    getSyncStatus.mockResolvedValue(undefined);
+    syncNow.mockRejectedValueOnce(new Error('Extension runtime is unavailable'));
+    render(Page);
+    expect(await screen.findByText('Extension runtime is unavailable')).toBeInTheDocument();
+  });
+
+  it('recovers an interrupted stored sync by starting a fresh sync', async () => {
+    const runningMeta = { ...doneMeta, state: 'running', finishedAt: null, summary: null, processed: 0, total: 2 };
+    const doneData = { articles: [article], dailyStats: [row], viewer: { name: 'Ion Utale', username: 'ion-utale' }, sync: doneMeta };
+    const interruptedStatus = { running: false, interrupted: true, processed: 0, total: 2, currentTitle: null, meta: runningMeta };
+    loadDashboardData
+      .mockResolvedValueOnce({ articles: [], dailyStats: [], viewer: { name: 'Ion Utale', username: 'ion-utale' }, sync: runningMeta })
+      .mockResolvedValue(doneData);
+    getSyncStatus
+      .mockResolvedValueOnce(interruptedStatus)
+      .mockResolvedValueOnce(interruptedStatus)
+      .mockResolvedValue({ running: false, interrupted: false, processed: 1, total: 1, currentTitle: null, meta: doneMeta });
+    let resolveSync: (meta: typeof doneMeta) => void = () => {};
+    syncNow.mockReturnValue(new Promise((resolve) => { resolveSync = resolve; }));
+    render(Page);
+    expect(await screen.findByText(/last sync was interrupted/i)).toBeInTheDocument();
+    await waitFor(() => expect(syncNow).toHaveBeenCalledOnce());
+    expect(screen.getByText(/Syncing… 0\/2/)).toBeInTheDocument();
+    resolveSync(doneMeta);
+    await waitFor(() => expect(screen.queryByText(/last sync was interrupted/i)).not.toBeInTheDocument());
+    expect(await screen.findByText('Story One')).toBeInTheDocument();
+  });
 });

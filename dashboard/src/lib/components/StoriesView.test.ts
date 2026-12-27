@@ -40,4 +40,14 @@ describe('StoriesView', () => {
     expect(screen.getByText('Member views: 5 · Non-member views: 3')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /daily views and reads for deep dive/i })).toBeInTheDocument();
   });
+
+  it('renders an unknown publish date instead of crashing on missing firstPublishedAt', () => {
+    const undated = article('a3', 'Undated Story', { firstPublishedAt: null });
+    const list = buildStorySummaries([undated], rows, {
+      range: '7', todayDay: '2026-12-27', includeInactive: true,
+    });
+    render(StoriesView, { props: { summaries: list, metric: 'views', includeInactive: true, onMetricChange: vi.fn(), onIncludeInactiveChange: vi.fn() } });
+    expect(screen.getByText('Undated Story')).toBeInTheDocument();
+    expect(screen.getByText('Published date unknown')).toBeInTheDocument();
+  });
 });

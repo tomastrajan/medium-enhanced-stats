@@ -5,6 +5,7 @@
     viewer = null,
     sync = null,
     running = false,
+    interrupted = false,
     processed = 0,
     total = 0,
     onSyncNow,
@@ -12,20 +13,42 @@
     viewer?: Viewer | null;
     sync?: SyncMeta | null;
     running?: boolean;
+    interrupted?: boolean;
     processed?: number;
     total?: number;
     onSyncNow: () => void;
   } = $props();
 
-  const lastSyncLabel = $derived(
-    sync?.finishedAt ? new Date(sync.finishedAt).toLocaleString() : 'never',
+  const lastSuccessfulAt = $derived(
+    typeof sync?.lastSuccessfulAt === 'number'
+      ? sync.lastSuccessfulAt
+      : sync?.state === 'done' || sync?.state === 'partial'
+        ? sync.finishedAt
+        : null,
   );
+  const lastSyncLabel = $derived(
+    typeof lastSuccessfulAt === 'number'
+      ? new Date(lastSuccessfulAt).toLocaleString()
+      : 'never',
+  );
+  const showInterrupted = $derived(
+    !running && (interrupted || sync?.state === 'running'),
+  );
+  const showFailed = $derived(!running && !showInterrupted && sync?.state === 'error');
+  const showIncomplete = $derived(!running && sync?.state === 'partial');
 </script>
 
 <header class="status-bar">
   <div class="identity">
     <span class="viewer">{viewer?.name ?? 'Medium account'}</span>
-    <span class="last-sync">Last sync: {lastSyncLabel}</span>
+    <span class="last-sync">Last successful sync: {lastSyncLabel}</span>
+    {#if showInterrupted}
+      <span class="sync-state error" role="status">Last sync interrupted</span>
+    {:else if showFailed}
+      <span class="sync-state error" role="status">Last sync failed</span>
+    {:else if showIncomplete}
+      <span class="sync-state" role="status">Last sync incomplete</span>
+    {/if}
   </div>
   <div class="actions">
     {#if running}
@@ -62,9 +85,14 @@
     overflow-wrap: anywhere;
   }
 
-  .last-sync {
+  .last-sync,
+  .sync-state {
     color: var(--color-muted);
     font-size: 0.875rem;
+  }
+
+  .sync-state.error {
+    color: #d93025;
   }
 
   .actions {

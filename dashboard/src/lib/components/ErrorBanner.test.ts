@@ -32,4 +32,32 @@ describe('ErrorBanner', () => {
     expect(screen.getByText('2 stories failed to sync.')).toBeInTheDocument();
     expect(screen.getByText('1 story has incomplete daily history.')).toBeInTheDocument();
   });
+
+  it('shows request-failed error messages', () => {
+    render(ErrorBanner, { props: { sync: { ...base, state: 'error', errorCode: 'request-failed', errorMessage: 'Medium request failed: 503' }, onReplaceViewer: vi.fn() } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Medium request failed: 503');
+  });
+
+  it('shows a generic fallback for an error sync without a message', () => {
+    render(ErrorBanner, { props: { sync: { ...base, state: 'error', errorCode: 'request-failed', errorMessage: null }, onReplaceViewer: vi.fn() } });
+    expect(screen.getByRole('alert')).toHaveTextContent(/sync failed/i);
+  });
+
+  it('shows action rejections as errors', () => {
+    render(ErrorBanner, { props: { sync: base, actionError: 'Extension runtime is unavailable', onReplaceViewer: vi.fn() } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Extension runtime is unavailable');
+  });
+
+  it('shows interrupted sync banner and keeps reconciliation warnings from articles', () => {
+    render(ErrorBanner, {
+      props: {
+        sync: { ...base, state: 'running', finishedAt: null, summary: null },
+        interrupted: true,
+        reconcileCount: 2,
+        onReplaceViewer: vi.fn(),
+      },
+    });
+    expect(screen.getByText(/last sync was interrupted/i)).toBeInTheDocument();
+    expect(screen.getByText('2 stories have incomplete daily history.')).toBeInTheDocument();
+  });
 });

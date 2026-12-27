@@ -23,8 +23,18 @@
     expandedId = expandedId === id ? null : id;
   }
 
-  function publishedDay(firstPublishedAt: number): string {
-    return new Date(firstPublishedAt).toISOString().slice(0, 10);
+  function publishedDay(firstPublishedAt: number | null | undefined): string | null {
+    if (typeof firstPublishedAt !== 'number' || !Number.isFinite(firstPublishedAt)) {
+      return null;
+    }
+    const date = new Date(firstPublishedAt);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toISOString().slice(0, 10);
+  }
+
+  function publishedLabel(firstPublishedAt: number | null | undefined): string {
+    const day = publishedDay(firstPublishedAt);
+    return day ? `Published ${formatDay(day)}` : 'Published date unknown';
   }
 </script>
 
@@ -78,7 +88,7 @@
               <Sparkline series={summary.series} {metric} />
             </span>
             <span class="row-meta">
-              <span>Published {formatDay(publishedDay(summary.article.firstPublishedAt))}</span>
+              <span>{publishedLabel(summary.article.firstPublishedAt)}</span>
               <span>{summary.views} views</span>
               <span>{summary.reads} reads</span>
               <span>

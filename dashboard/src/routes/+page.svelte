@@ -37,6 +37,8 @@
   let sync = $state<SyncMeta | null>(null);
   let syncStatus = $state<SyncStatus | null>(null);
   let running = $state(false);
+  let interrupted = $state(false);
+  let actionError = $state<string | null>(null);
   let processed = $state(0);
   let total = $state(0);
   let range = $state<Range>('30');
@@ -62,6 +64,9 @@
       endDay: rangeDays.endDay,
     }),
   );
+  const reconcileCount = $derived(
+    articles.filter((article) => article.reconcileMismatch === true).length,
+  );
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -77,6 +82,7 @@
       const status = await getSyncStatus();
       if (!status) return null;
       syncStatus = status;
+      interrupted = status.interrupted === true;
       processed = status.processed ?? 0;
       total = status.total ?? 0;
       if (status.meta) sync = status.meta;
@@ -84,6 +90,12 @@
     } catch {
       return null;
     }
+  }
+
+  function toErrorMessage(error: unknown): string {
+    if (error instanceof Error && error.message) return error.message;
+    if (typeof error === 'string' && error) return error;
+    return 'Sync failed.';
   }
 
   function isStatusRunning(status: SyncStatus | null): boolean {
@@ -108,6 +120,7 @@
   async function runSyncAction(action: () => Promise<SyncMeta>) {
     if (running) return;
     running = true;
+    actionError = null;
     processed = 0;
     total = 0;
     await readStatus();
@@ -118,23 +131,33 @@
     try {
       const result = await action();
       if (result) sync = result;
-    } catch {
-      // Sync failures are reported through the stored sync meta from the background.
+    } catch (error) {
+      actionError = toErrorMessage(error);
     } finally {
       stopPolling();
       running = false;
       await reload();
+      await readStatus();
     }
   }
 
   async function pollUntilComplete() {
     running = true;
+    let lastStatus: SyncStatus | null = null;
     const tick = async () => {
       const status = await readStatus();
+      lastStatus = status;
       if (isStatusRunning(status)) return;
       stopPolling();
       running = false;
       await reload();
+      const finalMeta = lastStatus?.meta ?? sync;
+      if (
+        lastStatus?.interrupted ||
+        (finalMeta && (finalMeta.state === 'running' || !finalMeta.finishedAt))
+      ) {
+        await runSyncAction(syncNow);
+      }
     };
     await tick();
     if (!running) return;
@@ -168,9 +191,17 @@
     }
     loading = false;
 
-    if (initialSync?.state === 'running') {
+    const status = await readStatus();
+    if (isStatusRunning(status)) {
       await pollUntilComplete();
-    } else if (!initialSync?.finishedAt) {
+      return;
+    }
+    const currentSync = status?.meta ?? initialSync;
+    if (
+      status?.interrupted ||
+      currentSync?.state === 'running' ||
+      !currentSync?.finishedAt
+    ) {
       await runSyncAction(syncNow);
     }
   }
@@ -191,9 +222,23 @@
 <main class="dashboard">
   <h1>Medium Enhanced Stats — Traffic Dashboard</h1>
 
-  <StatusBar {viewer} {sync} {running} {processed} {total} onSyncNow={handleSyncNow} />
+  <StatusBar
+    {viewer}
+    {sync}
+    {running}
+    {interrupted}
+    {processed}
+    {total}
+    onSyncNow={handleSyncNow}
+  />
 
-  <ErrorBanner {sync} onReplaceViewer={handleReplaceViewer} />
+  <ErrorBanner
+    {sync}
+    {interrupted}
+    {actionError}
+    {reconcileCount}
+    onReplaceViewer={handleReplaceViewer}
+  />
 
   <div class="toolbar">
     <RangePicker value={range} onChange={(next) => (range = next)} />

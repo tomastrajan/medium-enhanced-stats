@@ -27,10 +27,12 @@ export interface SyncMeta {
   summary: { succeeded: number; failed: number; reconcileMismatch: number } | null;
   storedViewer: { id: string; username: string } | null;
   currentViewer: { id: string; username: string } | null;
+  lastSuccessfulAt?: number | null;
 }
 
 export interface SyncStatus {
   running: boolean;
+  interrupted?: boolean;
   processed: number;
   total: number;
   currentTitle: string | null;
