@@ -305,16 +305,20 @@ function updateTableRows(data) {
   const fansHeadCell = document.querySelector(
     'table thead th:nth-child(5) button'
   );
-  fansHeadCell.innerHTML = `Fans <span class="claps">Claps</span>`;
-  fansHeadCell.title = 'Fans, Claps and Claps per Fan';
+  if (fansHeadCell) {
+    fansHeadCell.innerHTML = `Fans <span class="claps">Claps</span>`;
+    fansHeadCell.title = 'Fans, Claps and Claps per Fan';
+  }
 
   let tableHeadRow = document.querySelector('table thead tr');
-  let viewsReadsTodayHeadCell = tableHeadRow.querySelector('.today');
-  if (!viewsReadsTodayHeadCell) {
-    viewsReadsTodayHeadCell = document.createElement('th');
-    viewsReadsTodayHeadCell.className = 'sortableTable-header today';
-    viewsReadsTodayHeadCell.innerHTML = `<button class="button button--chromeless u-baseColor--buttonNormal js-views" data-action="sort-table" data-action-value="read_today<" data-label="Sort by">Today</button><span class="svgIcon svgIcon--sortAscending svgIcon--19px"><svg class="svgIcon-use" width="19" height="19"><path d="M5.4 11L4 9.667l5.517-6.11L15 9.597 13.6 11 9.5 6.8 5.4 11z"></path><path d="M8.5 15.4h2v-9h-2z" fill-rule="evenodd"></path></svg></span><span class="svgIcon svgIcon--sortDescending svgIcon--19px"><svg class="svgIcon-use" width="19" height="19"><path d="M5.4 8.4L4 9.733l5.517 6.11L15 9.803 13.6 8.4l-4.1 4.2-4.1-4.2z"></path><path d="M8.5 4h2v9h-2z" fill-rule="evenodd"></path></svg></span>`;
-    tableHeadRow.appendChild(viewsReadsTodayHeadCell);
+  if (tableHeadRow) {
+    let viewsReadsTodayHeadCell = tableHeadRow.querySelector('.today');
+    if (!viewsReadsTodayHeadCell) {
+      viewsReadsTodayHeadCell = document.createElement('th');
+      viewsReadsTodayHeadCell.className = 'sortableTable-header today';
+      viewsReadsTodayHeadCell.innerHTML = `<button class="button button--chromeless u-baseColor--buttonNormal js-views" data-action="sort-table" data-action-value="read_today<" data-label="Sort by">Today</button><span class="svgIcon svgIcon--sortAscending svgIcon--19px"><svg class="svgIcon-use" width="19" height="19"><path d="M5.4 11L4 9.667l5.517-6.11L15 9.597 13.6 11 9.5 6.8 5.4 11z"></path><path d="M8.5 15.4h2v-9h-2z" fill-rule="evenodd"></path></svg></span><span class="svgIcon svgIcon--sortDescending svgIcon--19px"><svg class="svgIcon-use" width="19" height="19"><path d="M5.4 8.4L4 9.733l5.517 6.11L15 9.803 13.6 8.4l-4.1 4.2-4.1-4.2z"></path><path d="M8.5 4h2v9h-2z" fill-rule="evenodd"></path></svg></span>`;
+      tableHeadRow.appendChild(viewsReadsTodayHeadCell);
+    }
   }
 
   const rows = document.querySelectorAll('table tbody tr');
@@ -327,9 +331,13 @@ function updateTableRows(data) {
         'td:nth-child(5) .sortableTable-number'
       );
       const articleTitle = row.querySelector('.sortableTable-title');
-      articleTitle.title = new Date(post.firstPublishedAt).toLocaleDateString();
-      let claps = fansCell.querySelector('.claps');
-      if (!claps) {
+      if (articleTitle && post) {
+        articleTitle.title = new Date(
+          post.firstPublishedAt
+        ).toLocaleDateString();
+      }
+      let claps = fansCell && fansCell.querySelector('.claps');
+      if (!claps && fansCell) {
         claps = document.createElement('span');
         claps.className = 'claps';
         fansCell.appendChild(claps);
@@ -343,14 +351,16 @@ function updateTableRows(data) {
           (post.upvotes === 0 || post.reads === 0)
             ? 0
             : ((post.upvotes / post.reads) * 100).toFixed(1);
-        claps.innerHTML = `
+        if (claps) {
+          claps.innerHTML = `
           <span title="${formatWholeNumber(post.claps)}">${formatValue(
-          post.claps
-        )}</span>
+            post.claps
+          )}</span>
           <span class="claps-per-fan" title="Claps per Fan">${clapsPerFan}</span>
           <span class="claps-per-views-ratio" title="Claps per Views Ratio">${clapsPerViewsRatio}%</span>
           <span class="fans-per-reads-ratio" title="Fans Per Reads Ratio">${fansPerReadsRatio}%</span>
         `;
+        }
 
         loadPostStatsToday(post.postId).then((todayPostStats) => {
           const todayValues = Object.values(todayPostStats || {})[0] || {};
@@ -374,19 +384,24 @@ function updateTableRows(data) {
           const todayTotalsCell = document.querySelector(
             'table tfoot tr .today'
           );
-          todayTotalsCell.innerHTML = `
+          if (todayTotalsCell) {
+            todayTotalsCell.innerHTML = `
             <div title="Views">👁️ ${formatValue(todayTotals.views || 0)}</div>
             <div title="Reads">📖 ${formatValue(todayTotals.reads || 0)}</div>
             <div title="Fans">👥 ${formatValue(todayTotals.fans || 0)}</div>
             <div title="Claps">👏 ${formatValue(todayTotals.claps || 0)}</div>
           `;
+          }
         });
       }
       const postTitleCell = row.querySelector('td:first-child');
-      const postTitleCellActions = postTitleCell.querySelector(
-        '.sortableTable-text'
-      );
-      if (postTitleCellActions.children.length <= 4) {
+      const postTitleCellActions =
+        postTitleCell && postTitleCell.querySelector('.sortableTable-text');
+      if (
+        postTitleCell &&
+        postTitleCellActions &&
+        postTitleCellActions.children.length <= 4
+      ) {
         postTitleCellActions.innerHTML += '<span class="middotDivider"></span>';
         postTitleCell.addEventListener('click', () => {
           scrollToBarChart();
