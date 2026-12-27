@@ -199,13 +199,15 @@ function handleGetPostStats(postId) {
 
 function handleGetPostStatsToday(postId) {
   timer('post-stats-today');
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-  console.log(
-    `${API_URL}/stats/${postId}/${todayStart.getTime()}/${Date.now()}`
+  const now = new Date();
+  const todayStart = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate()
   );
+  console.log(`${API_URL}/stats/${postId}/${todayStart}/${Date.now()}`);
   return request(
-    `${API_URL}/stats/${postId}/${todayStart.getTime()}/${Date.now()}`
+    `${API_URL}/stats/${postId}/${todayStart}/${Date.now()}`
   ).then((data) => {
     console.log(timerToHumanReadableString('post-stats-today'));
     return calculatePostStats(data);
@@ -335,11 +337,15 @@ function calculateTotals(data) {
   return totals;
 }
 
+function toUtcDayKey(timestamp) {
+  const d = new Date(timestamp);
+  return `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;
+}
+
 function calculatePostStats(data) {
   const stats = (data && data.value) || [];
   return stats.reduce((result, item) => {
-    const date = new Date(item.collectedAt);
-    const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+    const key = toUtcDayKey(item.collectedAt);
     result[key] = result[key] || { views: 0, reads: 0, fans: 0, claps: 0 };
     result[key].views += item.views;
     result[key].reads += item.reads;

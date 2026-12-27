@@ -173,8 +173,7 @@ function updateBarChart(data) {
   cleanBarChartExtras();
 
   const datePostMap = data.posts.reduce((result, post) => {
-    const date = new Date(post.firstPublishedAt);
-    const id = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+    const id = toUtcDayKey(post.firstPublishedAt);
     if (result[id]) {
       result[id].push(post);
     } else {
@@ -474,22 +473,23 @@ function getDateIds() {
   return BAR_CHART_DATE_IDS.slice(offset, offset + 30);
 }
 
+function toUtcDayKey(timestamp) {
+  const d = new Date(timestamp);
+  return `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;
+}
+
 function generateDateIds() {
-  const endDate = new Date();
-  let startDate = new Date(
-    endDate.getFullYear() - 10,
-    endDate.getMonth(),
-    endDate.getDate()
-  );
-  let start = startDate.getTime();
-  const end = endDate.getTime();
-  const oneDay = 24 * 3600 * 1000;
+  const end = new Date();
+  const now = Date.now();
   const ids = [];
-  for (; start < end; start += oneDay) {
-    startDate = new Date(start);
-    ids.push(
-      `${startDate.getFullYear()}-${startDate.getMonth()}-${startDate.getDate()}`
-    );
+  const y = end.getUTCFullYear() - 10;
+  const m = end.getUTCMonth();
+  let d = end.getUTCDate();
+  let start = Date.UTC(y, m, d);
+  while (start < now) {
+    ids.push(toUtcDayKey(start));
+    d += 1;
+    start = Date.UTC(y, m, d);
   }
   return ids.reverse();
 }
