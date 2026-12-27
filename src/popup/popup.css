@@ -470,6 +470,39 @@ footer .support {
     background-color: var(--color-grey);
 }
 
+.error-message {
+    display: none;
+    margin: 30px 10px 40px 10px;
+    text-align: center;
+    font-size: 14px;
+    line-height: 22px;
+    color: var(--color-black);
+}
+
+.error-message .error-detail {
+    display: block;
+    margin: 8px 0;
+    color: var(--color-grey);
+    font-size: 12px;
+    word-break: break-word;
+}
+
+.error .error-message {
+    display: block;
+}
+
+.error .chart .progress,
+.error .chart .label,
+.error .chart .reach,
+.error .chart .milestone,
+.error table,
+.error .welcome,
+.error .actions .info,
+.error .screenshot-stats,
+.error .export-stats {
+    display: none;
+}
+
 .milestone-reached .chart-label {
     display: none;
 }
