@@ -26,6 +26,59 @@ You can load the extension unpacked from source instead of installing it from th
 
 After pulling new changes (or re-downloading the ZIP), rebuild the dashboard with `pnpm build:dashboard` if it changed, and click the reload icon on the extension card in `chrome://extensions`.
 
+## Firefox and Safari
+
+The root `manifest.json` targets Chrome by default (unpacked from the project root, as above). Builds for Firefox and Safari are generated into `dist/`, and both need the dashboard build first:
+
+```bash
+pnpm build:dashboard
+```
+
+`dist/` and `safari/` are generated output and are ignored by git.
+
+### Firefox
+
+Requires **Firefox 127+** (MV3 extensions get their host permissions granted at install from Firefox 127; older versions only grant them after a manual opt-in in the add-on's permissions panel). Firefox runs the background script as an event page using `background.scripts` with ES modules (`"type": "module"`), not a service worker.
+
+1. Build the Firefox package:
+   ```bash
+   pnpm build:firefox
+   ```
+   This writes `dist/firefox/` with a Firefox-specific manifest: `background.scripts` (no `service_worker`), gecko ID `medium-enhanced-stats@tomastrajan.github.io`, `strict_min_version: "127.0"`, and `data_collection_permissions: { "required": ["none"] }` (the extension collects no data; Firefox 140+ reads this key, older versions ignore it).
+2. Load it temporarily:
+   - Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `dist/firefox/manifest.json`, or
+   - Run `pnpm dlx web-ext run --source-dir dist/firefox`.
+3. Lint and package:
+   ```bash
+   pnpm dlx web-ext lint --source-dir dist/firefox
+   pnpm dlx web-ext build --source-dir dist/firefox --artifacts-dir dist
+   ```
+   `web-ext build` produces a zip in `dist/`. Publish it through [addons.mozilla.org](https://addons.mozilla.org) (AMO) to have it signed and listed; self-distributed unsigned builds require Firefox Developer Edition or Nightly with signature checks disabled.
+4. Sign into [medium.com](https://medium.com) in Firefox and click the extension icon. The gecko ID is permanent once the extension is published on AMO, so don't change it afterwards. Host permissions are granted at install and can be reviewed or revoked in `about:addons`; if revoked, the popup shows its normal "not logged in" error. All data is stored in Firefox's own IndexedDB (`medium-enhanced-stats`) and is separate from Chrome.
+
+### Safari
+
+Requires macOS with Xcode and **Safari 16.4+ / macOS 13+** (MV3 extensions with module background pages).
+
+1. Create a clean staging folder:
+   ```bash
+   pnpm build:safari
+   ```
+   This writes `dist/safari-extension/` containing the root `manifest.json`, `src/`, and `dashboard/build/` only.
+2. Convert it to an Xcode project with Apple's converter:
+   ```bash
+   xcrun safari-web-extension-converter --macos-only --copy-resources \
+     --app-name "Medium Enhanced Stats" \
+     --bundle-identifier com.tomastrajan.Medium-Enhanced-Stats \
+     --project-location safari dist/safari-extension
+   ```
+   Add `--no-open --no-prompt` for non-interactive runs. Omit `--macos-only` (or use `--ios-only`) to target iOS Safari instead.
+
+   > **Bundle identifier caveat:** the converter derives the app bundle ID from the app name (`com.tomastrajan.Medium-Enhanced-Stats`) and gives the extension `<bundle-identifier>.Extension`. If the two don't share the exact same prefix — including letter case — Xcode's `ValidateEmbeddedBinary` build step fails with "Embedded binary's bundle identifier is not prefixed with the parent app's bundle identifier". Keep `--bundle-identifier` exactly as above, or change the app bundle ID and the extension ID together.
+3. Open `safari/Medium Enhanced Stats/Medium Enhanced Stats.xcodeproj`. In **Signing & Capabilities**, select your Apple Developer team for both the app and the extension target; bundle identifiers must be unique to your team (if you change them, edit both together and keep the extension ID prefixed with the app ID). Run the macOS app scheme once to install and register the extension. (The converter and an unsigned `xcodebuild ... CODE_SIGNING_ALLOWED=NO` build are verified to work; actually signing requires an Apple Developer account.)
+4. In Safari, open **Settings → Extensions**, enable **Medium Enhanced Stats**, and grant access for `medium.com` (Safari does not prompt for host permissions at install; per-site access is granted in Safari settings). Then sign into [medium.com](https://medium.com) in Safari and click the extension icon.
+5. Distribution: App Store or notarized distribution requires an Apple Developer Program membership (signing certificates, provisioning profiles, and an App Store Connect record). Unsigned local-development builds only run from Xcode.
+
 ## Traffic dashboard
 
 Open the popup and click **Open traffic dashboard** to see per-article traffic over time:
@@ -48,6 +101,8 @@ node --test tests/*.test.js           # extension/data-layer tests
 pnpm --dir dashboard install          # dashboard dependencies
 pnpm --dir dashboard test             # dashboard unit tests
 pnpm build:dashboard                  # build CSP-safe dashboard into dashboard/build/
+pnpm build:firefox                    # Firefox build in dist/firefox/
+pnpm build:safari                     # Safari staging folder in dist/safari-extension/
 ```
 
 After building the dashboard, reload the unpacked extension in `chrome://extensions` so it picks up the new files.
