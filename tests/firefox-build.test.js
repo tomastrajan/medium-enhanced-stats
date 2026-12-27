@@ -80,7 +80,7 @@ test('transformManifest produces a Firefox manifest and does not mutate input', 
 
   const gecko = firefox.browser_specific_settings.gecko;
   assert.equal(gecko.id, 'medium-enhanced-stats@tomastrajan.github.io');
-  assert.ok(Number(gecko.strict_min_version) >= 127);
+  assert.ok(Number(gecko.strict_min_version) >= 142);
   assert.deepEqual(gecko.data_collection_permissions, { required: ['none'] });
 
   assert.deepEqual(firefox.permissions, rootManifest.permissions);

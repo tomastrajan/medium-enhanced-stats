@@ -38,13 +38,13 @@ pnpm build:dashboard
 
 ### Firefox
 
-Requires **Firefox 127+** (MV3 extensions get their host permissions granted at install from Firefox 127; older versions only grant them after a manual opt-in in the add-on's permissions panel). Firefox runs the background script as an event page using `background.scripts` with ES modules (`"type": "module"`), not a service worker.
+Requires **Firefox 142+** (MV3 host permissions are granted at install from Firefox 127; `data_collection_permissions` needs Firefox 140 on desktop / 142 on Android, so the minimum is set to 142 to keep the manifest clean across both). Firefox runs the background script as an event page using `background.scripts` with ES modules (`"type": "module"`), not a service worker.
 
 1. Build the Firefox package:
    ```bash
    pnpm build:firefox
    ```
-   This writes `dist/firefox/` with a Firefox-specific manifest: `background.scripts` (no `service_worker`), gecko ID `medium-enhanced-stats@tomastrajan.github.io`, `strict_min_version: "127.0"`, and `data_collection_permissions: { "required": ["none"] }` (the extension collects no data; Firefox 140+ reads this key, older versions ignore it).
+   This writes `dist/firefox/` with a Firefox-specific manifest: `background.scripts` (no `service_worker`), gecko ID `medium-enhanced-stats@tomastrajan.github.io`, `strict_min_version: "142.0"`, and `data_collection_permissions: { "required": ["none"] }` (the extension collects no data).
 2. Load it temporarily:
    - Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `dist/firefox/manifest.json`, or
    - Run `pnpm dlx web-ext run --source-dir dist/firefox`.

@@ -29,7 +29,7 @@ export function transformManifest(manifest) {
     gecko: {
       ...(settings.gecko || {}),
       id: GECKO_ID,
-      strict_min_version: '127.0',
+      strict_min_version: '142.0',
       data_collection_permissions: { required: ['none'] },
     },
   };
