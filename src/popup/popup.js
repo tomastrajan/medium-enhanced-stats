@@ -21,6 +21,7 @@ const $chartProgress = document.querySelector('.chart .progress');
 const $chartReach = document.querySelector('.chart .reach');
 const $chartMilestone = document.querySelector('.chart .milestone');
 const $buttonOpenStats = document.querySelector('.open-stats');
+const $buttonOpenDashboard = document.querySelector('.open-dashboard');
 const $buttonRefreshStats = document.querySelector('.refresh-stats');
 const $buttonScreenshot = document.querySelector('.screenshot-stats');
 const $buttonExport = document.querySelector('.export-stats');
@@ -49,6 +50,7 @@ $buttonScreenshot.addEventListener('click', () =>
 $confetti.addEventListener('click', () => confetti($confetti)); // easter egg
 $buttonExport.addEventListener('click', () => exportStats());
 $buttonOpenStats.addEventListener('click', () => openStatsPage());
+$buttonOpenDashboard.addEventListener('click', () => openDashboard());
 $buttonRefreshStats.addEventListener('click', () => {
   init();
   setTimeout(() => $buttonRefreshStats.blur(), 1000);
@@ -305,6 +307,10 @@ function formatWholeNumber(number = 0) {
 
 function openStatsPage() {
   chrome.tabs.create({ url: 'https://medium.com/me/stats' });
+}
+
+function openDashboard() {
+  chrome.tabs.create({ url: chrome.runtime.getURL('dashboard/build/index.html') });
 }
 
 function generateMilestones() {
