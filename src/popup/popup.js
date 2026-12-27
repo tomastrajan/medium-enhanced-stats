@@ -21,6 +21,7 @@ const $chartProgress = document.querySelector('.chart .progress');
 const $chartReach = document.querySelector('.chart .reach');
 const $chartMilestone = document.querySelector('.chart .milestone');
 const $buttonOpenStats = document.querySelector('.open-stats');
+const $buttonOpenDashboard = document.querySelector('.open-dashboard');
 const $buttonRefreshStats = document.querySelector('.refresh-stats');
 const $buttonScreenshot = document.querySelector('.screenshot-stats');
 const $buttonExport = document.querySelector('.export-stats');
@@ -49,6 +50,7 @@ $buttonScreenshot.addEventListener('click', () =>
 $confetti.addEventListener('click', () => confetti($confetti)); // easter egg
 $buttonExport.addEventListener('click', () => exportStats());
 $buttonOpenStats.addEventListener('click', () => openStatsPage());
+$buttonOpenDashboard.addEventListener('click', () => openDashboard());
 $buttonRefreshStats.addEventListener('click', () => {
   init();
   setTimeout(() => $buttonRefreshStats.blur(), 1000);
@@ -56,9 +58,15 @@ $buttonRefreshStats.addEventListener('click', () => {
 init();
 
 function init() {
+  $body.classList.remove('error');
   $body.classList.add('loading');
   $chartProgress.setAttribute('stroke-dasharray', `0 100`);
   chrome.runtime.sendMessage({ type: 'GET_TOTALS'}, {}, response => {
+    const error = chrome.runtime.lastError;
+    if (error || !response || response.error || !response.user) {
+      showLoadError(error ? error.message : response && response.error);
+      return;
+    }
     data = response;
     updateUserSelector(data);
     updateUI(data.user);
@@ -66,18 +74,45 @@ function init() {
   });
 }
 
+function showLoadError(message) {
+  console.error('Medium Enhanced Stats - failed to load stats:', message);
+  $body.classList.remove('loading');
+  $body.classList.add('error');
+  const $errorDetail = document.querySelector('.error-message .error-detail');
+  if ($errorDetail) {
+    $errorDetail.textContent = message || '';
+  }
+}
+
 function updateUI(account) {
   accoundData = account;
   updateStatsTable('articles', account.totals.articles);
-  updateStatsTable('responses', account.totals.responses);
+  const responses = account.totals.responses;
+  const $responsesRow = $table.querySelector('tr.responses');
+  const hasResponses = responses && responses.items > 0;
+  if ($responsesRow) {
+    $responsesRow.style.display = hasResponses ? '' : 'none';
+  }
+  if (hasResponses) {
+    updateStatsTable('responses', responses);
+  }
   updateChart(account.totals, account.id);
   updateUser(account.name, account.avatar, account.followers, account.isMember);
 }
 
 function updateAccount(id) {
+  $body.classList.remove('error');
   $body.classList.add('loading');
   $chartProgress.setAttribute('stroke-dasharray', `0 100`);
-  const account = id === 'user' ? data.user : data.collections[id];
+  const account = data && (id === 'user' ? data.user : data.collections[id]);
+  if (!account) {
+    showLoadError('Account not found');
+    return;
+  }
+  if (account.statsError) {
+    showLoadError(account.statsError);
+    return;
+  }
   setTimeout(() => {
     $body.classList.remove('loading');
     $userSelector.style.display = 'none';
@@ -157,7 +192,13 @@ function showMilestoneReached(milestone, progress) {
 function updateUser(name, avatar, followers, isMember) {
   $user.textContent = name;
   $userFollowers.textContent = formatWholeNumber(followers);
-  $userAvatar.src = AVATAR_URL + avatar;
+  if (avatar) {
+    $userAvatar.src = AVATAR_URL + avatar;
+  } else if ($userAvatar.removeAttribute) {
+    $userAvatar.removeAttribute('src');
+  } else {
+    $userAvatar.src = '';
+  }
   $userMembership.style.display = isMember ? 'block' : 'none';
 }
 
@@ -171,7 +212,7 @@ function updateUserSelector(data) {
     ${options.map(o => `
         <div class="option" data-id="${o.id}">
             <span class="user">${o.label}</span>
-            <img class="user-avatar" src="${AVATAR_URL}${o.avatar}" />
+            <img class="user-avatar"${o.avatar ? ` src="${AVATAR_URL}${o.avatar}"` : ''} />
         </div>`
     ).join('')}
   `;
@@ -232,15 +273,24 @@ function repaintIgnoredScreenshotElements(canvas) {
   ctx.fillText(formatWholeNumber(milestone), canvas.width/2, 200 * scale);
 }
 
+function accountFileSlug(name) {
+  const slug = String(name || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'account';
+}
+
 function downloadCanvas(canvas) {
-  const accountName = accoundData.name.toLowerCase().replace(' ', '-');
-  $downloadLink.download = `medium-enhanced-stats-${accountName}.png`;
+  $downloadLink.download = `medium-enhanced-stats-${accountFileSlug(accoundData.name)}.png`;
   $downloadLink.href = canvas.toDataURL('image/png');
   $downloadLink.click();
 }
 
 function exportStats() {
-  const accountName = accoundData.name.toLowerCase().replace(' ', '-');
+  const articles = (accoundData.export && accoundData.export.articles) || [];
+  const responses = (accoundData.export && accoundData.export.responses) || [];
   const props = [
     'postId',
     'title',
@@ -254,14 +304,14 @@ function exportStats() {
   ];
   const csv = [
     props.join(';'),
-    ...data.user.export.articles.map(article => props.map(prop => article[prop]).join(';')),
+    ...articles.map(article => props.map(prop => article[prop]).join(';')),
     '',
-    ...data.user.export.responses.map(article => props.map(prop => article[prop]).join(';'))
+    ...responses.map(article => props.map(prop => article[prop]).join(';'))
   ].join('\n');
   const encodedUri = encodeURI(`data:text/csv;charset=utf-8,\uFEFF${csv}`);
 
   $downloadLink.href = encodedUri;
-  $downloadLink.download = `medium-enhanced-stats-${accountName}.csv`;
+  $downloadLink.download = `medium-enhanced-stats-${accountFileSlug(accoundData.name)}.csv`;
   $downloadLink.click();
 }
 
@@ -281,6 +331,10 @@ function formatWholeNumber(number = 0) {
 
 function openStatsPage() {
   chrome.tabs.create({ url: 'https://medium.com/me/stats' });
+}
+
+function openDashboard() {
+  chrome.tabs.create({ url: chrome.runtime.getURL('dashboard/build/index.html') });
 }
 
 function generateMilestones() {
