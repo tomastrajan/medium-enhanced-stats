@@ -7,7 +7,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   plugins: [
     sveltekit({
-      paths: { relative: true },
+      paths: { base: '/dashboard/build' },
       adapter: adapter({ fallback: '200.html' }),
     }),
     svelteTesting(),

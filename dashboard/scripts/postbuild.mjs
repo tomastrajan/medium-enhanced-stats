@@ -14,12 +14,12 @@ export function transformFallbackHtml(html) {
 
   const bootstrapScript = scriptMatch[1]
     .replace(/(^|[;{]\s*|\n\s*)(__sveltekit_[A-Za-z0-9_]+)\s*=/g, '$1var $2 =')
-    .replace(/document\.currentScript\.parentElement/g, "document.getElementById('app')")
-    .replace(/(["'])\/_app\//g, '$1./_app/');
+    .replace(/document\.currentScript\.parentElement/g, "document.getElementById('app')");
 
-  const transformed = html
-    .replace(scriptMatch[0], '<script type="module" src="./bootstrap.js"></script>')
-    .replace(/(href|src)="\/(?!\/)/g, '$1="./');
+  const transformed = html.replace(
+    scriptMatch[0],
+    '<script type="module" src="./bootstrap.js"></script>'
+  );
 
   if (/<script(?![^>]*\bsrc=)[^>]*>/i.test(transformed)) {
     throw new Error('Inline script remained after transform');
