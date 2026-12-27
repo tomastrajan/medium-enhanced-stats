@@ -1,0 +1,14 @@
+{
+  "extends": "$app/tsconfig",
+  "include": ["src", "tests", "scripts", "*"],
+  "compilerOptions": {
+    "allowJs": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "moduleResolution": "bundler",
+    "types": ["$app/types", "node"]
+  }
+}

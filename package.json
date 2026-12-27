@@ -5,7 +5,9 @@
   "type": "module",
   "description": "Google Chrome Extension for enhanced Medium stats",
   "scripts": {
-    "test": "node --test tests/*.test.js"
+    "build:dashboard": "pnpm --dir dashboard build",
+    "test": "node --test tests/*.test.js",
+    "test:dashboard": "pnpm --dir dashboard test"
   },
   "devDependencies": {
     "fake-indexeddb": "^6.2.9"
