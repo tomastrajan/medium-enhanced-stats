@@ -1,6 +1,9 @@
-const API_URL = 'https://medium.com';
-const GRAPHQL_URL = `${API_URL}/_/graphql`;
-const REQUEST_TIMEOUT_MS = 30000;
+import {
+  API_URL,
+  graphqlRequest,
+  legacyRequest,
+} from './shared/medium-api.js';
+
 const POSTS_PAGE_SIZE = 50;
 const MAX_POSTS_PAGES = 100;
 const timers = {};
@@ -108,7 +111,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 
 function handleGetTotals() {
   timer('user');
-  return requestGraphQl(VIEWER_QUERY).then(({ viewer }) => {
+  return graphqlRequest(VIEWER_QUERY).then(({ viewer }) => {
     if (!viewer || !viewer.username) {
       throw new Error(
         'Your Medium session was not found. Make sure you are logged in at medium.com.'
@@ -148,7 +151,7 @@ function fetchAllStories(username, after = '', stories = [], pages = 0) {
   if (pages >= MAX_POSTS_PAGES) {
     return Promise.resolve(stories);
   }
-  return requestGraphQl(STORY_STATS_QUERY, {
+  return graphqlRequest(STORY_STATS_QUERY, {
     username,
     first: POSTS_PAGE_SIZE,
     after,
@@ -191,10 +194,12 @@ function mapStory(story) {
 
 function handleGetPostStats(postId) {
   timer('post-stats');
-  return request(`${API_URL}/stats/${postId}/0/${Date.now()}`).then((data) => {
-    console.log(timerToHumanReadableString('post-stats'));
-    return calculatePostStats(data);
-  });
+  return legacyRequest(`${API_URL}/stats/${postId}/0/${Date.now()}`).then(
+    (data) => {
+      console.log(timerToHumanReadableString('post-stats'));
+      return calculatePostStats(data);
+    }
+  );
 }
 
 function handleGetPostStatsToday(postId) {
@@ -204,7 +209,7 @@ function handleGetPostStatsToday(postId) {
   console.log(
     `${API_URL}/stats/${postId}/${todayStart.getTime()}/${Date.now()}`
   );
-  return request(
+  return legacyRequest(
     `${API_URL}/stats/${postId}/${todayStart.getTime()}/${Date.now()}`
   ).then((data) => {
     console.log(timerToHumanReadableString('post-stats-today'));
@@ -215,8 +220,8 @@ function handleGetPostStatsToday(postId) {
 function handleGetNotifications() {
   timer('notifications');
   return Promise.all([
-    request(`${API_URL}/_/activity-status`),
-    request(`${API_URL}/me/activity?limit=50`),
+    legacyRequest(`${API_URL}/_/activity-status`),
+    legacyRequest(`${API_URL}/me/activity?limit=50`),
   ]).then(([status, activity]) => {
     console.log(timerToHumanReadableString('notifications'));
     const TYPES = {
@@ -246,63 +251,6 @@ function handleGetNotifications() {
         return result;
       }, {});
   });
-}
-
-function fetchWithTimeout(url, options = {}) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  return fetch(url, { ...options, signal: controller.signal }).finally(() =>
-    clearTimeout(timeout)
-  );
-}
-
-function request(url) {
-  return fetchWithTimeout(url, {
-    credentials: 'include',
-    headers: {
-      accept: 'application/json',
-    },
-  })
-    .then((res) => {
-      if (!res.ok) {
-        throw new Error(`Medium request failed with status ${res.status}`);
-      }
-      return res.text();
-    })
-    .then((text) => {
-      if (!text.startsWith('])}while(1);</x>')) {
-        throw new Error('Unexpected response from Medium');
-      }
-      return JSON.parse(text.slice(16)).payload;
-    });
-}
-
-function requestGraphQl(query, variables = {}) {
-  return fetchWithTimeout(GRAPHQL_URL, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      Accept: 'application/graphql-response+json,application/json;q=0.9',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ query, variables }),
-  })
-    .then((res) => {
-      if (!res.ok) {
-        throw new Error(
-          `Medium GraphQL request failed with status ${res.status}`
-        );
-      }
-      return res.json();
-    })
-    .then((payload) => {
-      if (payload && payload.errors && payload.errors.length) {
-        throw new Error(
-          payload.errors[0].message || 'Medium GraphQL request failed'
-        );
-      }
-      return (payload && payload.data) || {};
-    });
 }
 
 function calculateTotals(data) {
