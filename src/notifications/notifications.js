@@ -22,21 +22,25 @@ fromEvent(window, 'resize')
 
 function initNotifications() {
   logNotifications('init');
+  if ($notificationMutationObserver) {
+    $notificationMutationObserver.disconnect();
+    $notificationMutationObserver = undefined;
+  }
   if ($notificationExtras) {
     $notificationExtras.remove();
     $notificationExtras = undefined;
   }
   $notificationHolder = document.querySelector('.metabar-block .buttonSet');
-  $notificationMutationObserver = new MutationObserver(mutations => {
-    if (mutations[0]
-      && mutations[0].addedNodes
-      && mutations[0].addedNodes[0]
-      && mutations[0].addedNodes[0].title === 'Notifications') {
-      rebindNotificationsButtonEvents();
-    }
-  });
 
   if ($notificationHolder) {
+    $notificationMutationObserver = new MutationObserver(mutations => {
+      if (mutations[0]
+        && mutations[0].addedNodes
+        && mutations[0].addedNodes[0]
+        && mutations[0].addedNodes[0].title === 'Notifications') {
+        rebindNotificationsButtonEvents();
+      }
+    });
     $notificationMutationObserver.observe($notificationHolder, { attributes: true, childList: true, subtree: true });
 
     if (!$notificationExtras) {
@@ -48,6 +52,7 @@ function initNotifications() {
 
     rebindNotificationsButtonEvents();
   } else {
+    unbindNotificationsButtonEvents();
     logNotifications('notification holder not found, incompatible Medium DOM present on page');
   }
 
@@ -55,15 +60,24 @@ function initNotifications() {
   updateNotificationExtraLeftPosition();
 }
 
-function rebindNotificationsButtonEvents() {
-  logNotifications('rebind notification button events');
+function unbindNotificationsButtonEvents() {
   if ($notificationButton) {
     $notificationButton.removeEventListener('mouseenter', showNotifications);
     $notificationButton.removeEventListener('mouseleave', hideNotifications);
     $notificationButton.removeEventListener('click', loadNotificationDataAndUpdateDom);
   }
+  $notificationButton = undefined;
+}
+
+function rebindNotificationsButtonEvents() {
+  logNotifications('rebind notification button events');
+  unbindNotificationsButtonEvents();
 
   $notificationButton = document.querySelector('.metabar-block .buttonSet button[title="Notifications"]');
+  if (!$notificationButton) {
+    logNotifications('notification button not found, skipping event binding');
+    return;
+  }
 
   $notificationButton.addEventListener('mouseenter', showNotifications);
   $notificationButton.addEventListener('mouseleave', hideNotifications);
@@ -71,14 +85,23 @@ function rebindNotificationsButtonEvents() {
 }
 
 function updateNotificationExtraLeftPosition() {
+  if (!$notificationExtras || !$notificationButton) {
+    return;
+  }
   $notificationExtras.style.left = `${$notificationButton.offsetLeft - 96}px`;
 }
 
 function showNotifications() {
+  if (!$notificationExtras) {
+    return;
+  }
   $notificationExtras.classList.add('show')
 }
 
 function hideNotifications() {
+  if (!$notificationExtras) {
+    return;
+  }
   $notificationExtras.classList.remove('show')
 }
 
@@ -87,8 +110,9 @@ function loadNotificationDataAndUpdateDom() {
   return new Promise((resolve) =>
     chrome.runtime.sendMessage({ type: 'GET_NOTIFICATIONS'}, {}, resolve))
     .then(notifications => {
-      const content = Object.keys(notifications).sort().map(key => {
-        const count = notifications[key];
+      const notificationCounts = notifications || {};
+      const content = Object.keys(notificationCounts).sort().map(key => {
+        const count = notificationCounts[key];
         return `
           <div>
             <span class="value">${count}</span>
