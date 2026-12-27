@@ -1,114 +1,181 @@
-const API_URL = 'https://medium.com';
+import { API_URL, legacyRequest } from './shared/medium-api.js';
+import {
+  fetchAllStories,
+  fetchViewer,
+  mapStory,
+} from './shared/stats-api.js';
+import { runSync, getSyncStatus, replaceViewerData, recordSyncFailure } from './sync.js';
+
 const timers = {};
+const SYNC_ALARM_NAME = 'mes-sync-daily-stats';
+const SYNC_ALARM_PERIOD_MINUTES = 360;
+const KEEPALIVE_INTERVAL_MS = 20000;
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   const { type, postId } = request;
   if (type === 'GET_TOTALS') {
-    handleGetTotals().then(sendResponse);
+    respond(handleGetTotals(), sendResponse);
   }
   if (type === 'GET_POST_STATS') {
-    handleGetPostStats(postId).then(sendResponse);
+    respond(handleGetPostStats(postId), sendResponse);
   }
 
   if (type === 'GET_POST_STATS_TODAY') {
-    handleGetPostStatsToday(postId).then(sendResponse);
+    respond(handleGetPostStatsToday(postId), sendResponse);
   }
 
   if (type === 'GET_NOTIFICATIONS') {
-    handleGetNotifications().then(sendResponse);
+    respond(handleGetNotifications(), sendResponse);
+  }
+
+  if (type === 'SYNC_NOW') {
+    respond(withKeepAlive(runSync({ force: true })), sendResponse);
+  }
+
+  if (type === 'GET_SYNC_STATUS') {
+    respond(getSyncStatus(), sendResponse);
+  }
+
+  if (type === 'REPLACE_VIEWER') {
+    respond(withKeepAlive(replaceViewerData()), sendResponse);
   }
 
   return true; // enable async sendResponse
 });
 
-chrome.runtime.onInstalled.addListener((details) => {
-  if (['install', 'update'].includes(details.reason)) {
-    const feedbackFormId =
-      '1FAIpQLSdItN10f-8zD6amnFu-WfjTB8rq_ACeHW3r-WRse0N620-UNQ';
-    const feedbackFormUrl = `https://docs.google.com/forms/d/e/${feedbackFormId}/viewform`;
-    if (chrome.runtime.setUninstallURL) {
-      chrome.runtime.setUninstallURL(feedbackFormUrl);
+function respond(promise, sendResponse) {
+  promise.then(
+    (response) => sendResponse(response),
+    (error) => {
+      console.error('Medium Enhanced Stats [background] -', error);
+      sendResponse({
+        error: error && error.message ? error.message : String(error),
+      });
     }
-  }
-});
+  );
+}
 
-function getTotals(url, payload) {
-  let finalUrl = `${API_URL}${url}?limit=1000`;
-  if (!payload) {
-    return request(finalUrl).then((res) => getTotals(url, res));
+function withKeepAlive(promise) {
+  if (typeof chrome.runtime.getPlatformInfo !== 'function') {
+    return promise;
   }
-  const { value, paging } = payload;
-  if (
-    payload &&
-    paging &&
-    paging.next &&
-    paging.next.to &&
-    value &&
-    value.length
-  ) {
-    finalUrl += `&to=${paging.next.to}`;
-    return request(finalUrl).then((res) => {
-      payload.value = [...payload.value, ...res.value];
-      payload.paging = res.paging;
-      return getTotals(url, payload);
+  const interval = setInterval(() => {
+    const info = chrome.runtime.getPlatformInfo();
+    if (info && typeof info.catch === 'function') {
+      info.catch(() => {});
+    }
+  }, KEEPALIVE_INTERVAL_MS);
+  return promise.finally(() => clearInterval(interval));
+}
+
+function startBackgroundSync() {
+  return withKeepAlive(runSync()).catch((error) => {
+    console.error('Medium Enhanced Stats [background] - sync failed', error);
+    return recordSyncFailure(error).catch((recordError) => {
+      console.error(
+        'Medium Enhanced Stats [background] - failed to record sync error',
+        recordError
+      );
     });
-  } else {
-    return Promise.resolve(payload);
+  });
+}
+
+function ensureSyncAlarm() {
+  if (!chrome.alarms || typeof chrome.alarms.create !== 'function') {
+    return;
   }
+  chrome.alarms.create(SYNC_ALARM_NAME, {
+    periodInMinutes: SYNC_ALARM_PERIOD_MINUTES,
+  });
+}
+
+if (
+  chrome.runtime.onInstalled &&
+  typeof chrome.runtime.onInstalled.addListener === 'function'
+) {
+  chrome.runtime.onInstalled.addListener((details) => {
+    const isInstallOrUpdate = ['install', 'update'].includes(details.reason);
+    if (isInstallOrUpdate) {
+      const feedbackFormId =
+        '1FAIpQLSdItN10f-8zD6amnFu-WfjTB8rq_ACeHW3r-WRse0N620-UNQ';
+      const feedbackFormUrl = `https://docs.google.com/forms/d/e/${feedbackFormId}/viewform`;
+      if (chrome.runtime.setUninstallURL) {
+        chrome.runtime.setUninstallURL(feedbackFormUrl);
+      }
+    }
+    ensureSyncAlarm();
+    if (isInstallOrUpdate) {
+      startBackgroundSync();
+    }
+  });
+}
+
+if (
+  chrome.runtime.onStartup &&
+  typeof chrome.runtime.onStartup.addListener === 'function'
+) {
+  chrome.runtime.onStartup.addListener(() => {
+    ensureSyncAlarm();
+  });
+}
+
+if (
+  chrome.alarms &&
+  chrome.alarms.onAlarm &&
+  typeof chrome.alarms.onAlarm.addListener === 'function'
+) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm && alarm.name === SYNC_ALARM_NAME) {
+      startBackgroundSync();
+    }
+  });
 }
 
 function handleGetTotals() {
   timer('user');
-  return Promise.all([getTotals('/me/stats'), getTotals('/me/stats/responses')])
-    .then(([articles, responses]) => {
+  return fetchViewer().then((viewer) => {
+    if (!viewer || !viewer.username) {
+      throw new Error(
+        'Your Medium session was not found. Make sure you are logged in at medium.com.'
+      );
+    }
+    return fetchAllStories(viewer.username).then((stories) => {
       console.log(timerToHumanReadableString('user'));
-      timer('followers');
-      return fetchFollowers(getUser(articles).username).then((followers) => [
-        articles,
-        responses,
-        followers,
-      ]);
-    })
-    .then(([articles, responses, followers]) => {
-      console.log(timerToHumanReadableString('followers'));
-      const user = getUser(articles);
-      user.id = user.userId;
-      user.isMember = user.mediumMemberAt !== 0;
-      user.followers = followers;
-      user.avatar = user.imageId;
-      user.totals = {
-        articles: calculateTotals(articles),
-        responses: calculateTotals(responses),
+      const posts = stories.map(mapStory);
+      const user = {
+        id: viewer.id,
+        userId: viewer.id,
+        username: viewer.username,
+        name: viewer.name,
+        imageId: viewer.imageId,
+        avatar: viewer.imageId,
+        mediumMemberAt: viewer.mediumMemberAt,
+        isMember: viewer.mediumMemberAt !== 0,
+        followers: viewer.followers,
+        totals: {
+          articles: calculateTotals({ value: posts }),
+          // Medium no longer exposes stats for responses (the old
+          // /me/stats/responses endpoint now returns HTML).
+          responses: calculateTotals({ value: [] }),
+        },
+        export: {
+          articles: posts,
+          responses: [],
+        },
       };
-      user.export = {
-        articles: articles.value,
-        responses: responses.value,
-      };
-      const collections = getCollections(articles);
-      timer('collections');
-      return Promise.all(
-        collections.map((c) => getTotals(`/${c.slug}/stats`))
-      ).then((collectionsStats) => {
-        collections.forEach((c, index) => {
-          c.followers = c.metadata.followerCount;
-          c.avatar = c.image.imageId;
-          c.totals = {
-            articles: calculateTotals(collectionsStats[index]),
-            responses: calculateTotals(),
-          };
-        });
-        console.log(timerToHumanReadableString('collections'));
-        return { user, collections };
-      });
+      return { user, collections: [] };
     });
+  });
 }
 
 function handleGetPostStats(postId) {
   timer('post-stats');
-  return request(`${API_URL}/stats/${postId}/0/${Date.now()}`).then((data) => {
-    console.log(timerToHumanReadableString('post-stats'));
-    return calculatePostStats(data);
-  });
+  return legacyRequest(`${API_URL}/stats/${postId}/0/${Date.now()}`).then(
+    (data) => {
+      console.log(timerToHumanReadableString('post-stats'));
+      return calculatePostStats(data);
+    }
+  );
 }
 
 function handleGetPostStatsToday(postId) {
@@ -118,7 +185,7 @@ function handleGetPostStatsToday(postId) {
   console.log(
     `${API_URL}/stats/${postId}/${todayStart.getTime()}/${Date.now()}`
   );
-  return request(
+  return legacyRequest(
     `${API_URL}/stats/${postId}/${todayStart.getTime()}/${Date.now()}`
   ).then((data) => {
     console.log(timerToHumanReadableString('post-stats-today'));
@@ -129,8 +196,8 @@ function handleGetPostStatsToday(postId) {
 function handleGetNotifications() {
   timer('notifications');
   return Promise.all([
-    request(`${API_URL}/_/activity-status`),
-    request(`${API_URL}/me/activity?limit=50`),
+    legacyRequest(`${API_URL}/_/activity-status`),
+    legacyRequest(`${API_URL}/me/activity?limit=50`),
   ]).then(([status, activity]) => {
     console.log(timerToHumanReadableString('notifications'));
     const TYPES = {
@@ -160,61 +227,6 @@ function handleGetNotifications() {
         return result;
       }, {});
   });
-}
-
-function fetchFollowers(username) {
-  return requestGraphQl({
-    variables: {
-      username,
-    },
-    query: `query UserProfileFollowersHandler($username: ID) {
-    userResult(username: $username) {
-        ... on User {
-              id,
-              username,
-              socialStats {
-                followerCount
-              }
-         }
-      }
-    }`,
-  }).then((res) => res.data.userResult.socialStats.followerCount);
-}
-
-function request(url) {
-  return fetch(url, {
-    credentials: 'same-origin',
-    headers: {
-      accept: 'application/json',
-    },
-  })
-    .then((res) => res.text())
-    .then((text) => JSON.parse(text.slice(16)).payload);
-}
-
-function requestGraphQl(query) {
-  return fetch('https://medium.com/_/graphql', {
-    method: 'post',
-    credentials: 'same-origin',
-    headers: {
-      Accept: '*/*',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(query),
-  }).then((res) => res.json());
-}
-
-function getUser(data) {
-  const users = (data && data.references && data.references.User) || {};
-  return Object.values(users)[0] || {};
-}
-
-function getCollections(data) {
-  const collections =
-    (data && data.references && data.references.Collection) || {};
-  return Object.values(collections).filter(
-    (c) => c.virtuals.permissions.canViewStats
-  );
 }
 
 function calculateTotals(data) {
