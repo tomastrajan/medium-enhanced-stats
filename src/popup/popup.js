@@ -101,9 +101,18 @@ function updateUI(account) {
 }
 
 function updateAccount(id) {
+  $body.classList.remove('error');
   $body.classList.add('loading');
   $chartProgress.setAttribute('stroke-dasharray', `0 100`);
-  const account = id === 'user' ? data.user : data.collections[id];
+  const account = data && (id === 'user' ? data.user : data.collections[id]);
+  if (!account) {
+    showLoadError('Account not found');
+    return;
+  }
+  if (account.statsError) {
+    showLoadError(account.statsError);
+    return;
+  }
   setTimeout(() => {
     $body.classList.remove('loading');
     $userSelector.style.display = 'none';
@@ -183,7 +192,13 @@ function showMilestoneReached(milestone, progress) {
 function updateUser(name, avatar, followers, isMember) {
   $user.textContent = name;
   $userFollowers.textContent = formatWholeNumber(followers);
-  $userAvatar.src = AVATAR_URL + avatar;
+  if (avatar) {
+    $userAvatar.src = AVATAR_URL + avatar;
+  } else if ($userAvatar.removeAttribute) {
+    $userAvatar.removeAttribute('src');
+  } else {
+    $userAvatar.src = '';
+  }
   $userMembership.style.display = isMember ? 'block' : 'none';
 }
 
@@ -197,7 +212,7 @@ function updateUserSelector(data) {
     ${options.map(o => `
         <div class="option" data-id="${o.id}">
             <span class="user">${o.label}</span>
-            <img class="user-avatar" src="${AVATAR_URL}${o.avatar}" />
+            <img class="user-avatar"${o.avatar ? ` src="${AVATAR_URL}${o.avatar}"` : ''} />
         </div>`
     ).join('')}
   `;
@@ -258,15 +273,24 @@ function repaintIgnoredScreenshotElements(canvas) {
   ctx.fillText(formatWholeNumber(milestone), canvas.width/2, 200 * scale);
 }
 
+function accountFileSlug(name) {
+  const slug = String(name || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'account';
+}
+
 function downloadCanvas(canvas) {
-  const accountName = accoundData.name.toLowerCase().replace(' ', '-');
-  $downloadLink.download = `medium-enhanced-stats-${accountName}.png`;
+  $downloadLink.download = `medium-enhanced-stats-${accountFileSlug(accoundData.name)}.png`;
   $downloadLink.href = canvas.toDataURL('image/png');
   $downloadLink.click();
 }
 
 function exportStats() {
-  const accountName = accoundData.name.toLowerCase().replace(' ', '-');
+  const articles = (accoundData.export && accoundData.export.articles) || [];
+  const responses = (accoundData.export && accoundData.export.responses) || [];
   const props = [
     'postId',
     'title',
@@ -280,14 +304,14 @@ function exportStats() {
   ];
   const csv = [
     props.join(';'),
-    ...data.user.export.articles.map(article => props.map(prop => article[prop]).join(';')),
+    ...articles.map(article => props.map(prop => article[prop]).join(';')),
     '',
-    ...data.user.export.responses.map(article => props.map(prop => article[prop]).join(';'))
+    ...responses.map(article => props.map(prop => article[prop]).join(';'))
   ].join('\n');
   const encodedUri = encodeURI(`data:text/csv;charset=utf-8,\uFEFF${csv}`);
 
   $downloadLink.href = encodedUri;
-  $downloadLink.download = `medium-enhanced-stats-${accountName}.csv`;
+  $downloadLink.download = `medium-enhanced-stats-${accountFileSlug(accoundData.name)}.csv`;
   $downloadLink.click();
 }
 

@@ -1,6 +1,7 @@
 import { API_URL, legacyRequest } from './shared/medium-api.js';
 import {
   fetchAllStories,
+  fetchPublicationStories,
   fetchViewer,
   mapStory,
 } from './shared/stats-api.js';
@@ -144,9 +145,68 @@ function handleGetTotals() {
           responses: [],
         },
       };
-      return { user, collections: [] };
+      const collectionAccounts = (viewer.collections || []).map(
+        (collection) => fetchCollectionAccount(collection)
+      );
+      return Promise.all(collectionAccounts).then((collections) => ({
+        user,
+        collections,
+      }));
     });
   });
+}
+
+function fetchCollectionAccount(collection) {
+  return Promise.resolve()
+    .then(() => fetchPublicationStories(collection.id))
+    .then((stories) => buildCollectionAccount(collection, stories))
+    .catch((error) => {
+      console.error(
+        `Medium Enhanced Stats [background] - failed to load publication stats for ${collection.name || collection.id}:`,
+        error
+      );
+      return buildCollectionErrorAccount(collection, error);
+    });
+}
+
+function buildCollectionAccount(collection, stories) {
+  const posts = stories.map(mapStory);
+  return {
+    id: collection.id,
+    name: collection.name,
+    slug: collection.slug,
+    avatar: collection.avatar || '',
+    followers: 0,
+    isMember: false,
+    totals: {
+      articles: calculateTotals({ value: posts }),
+      responses: calculateTotals({ value: [] }),
+    },
+    export: {
+      articles: posts,
+      responses: [],
+    },
+  };
+}
+
+function buildCollectionErrorAccount(collection, error) {
+  return {
+    id: collection.id,
+    name: collection.name,
+    slug: collection.slug,
+    avatar: collection.avatar || '',
+    followers: 0,
+    isMember: false,
+    statsError: (error && error.message) || String(error),
+    totals: {
+      articles: calculateTotals({ value: [] }),
+      responses: calculateTotals({ value: [] }),
+    },
+    export: {
+      articles: [],
+      responses: [],
+    },
+  };
 }
 
 function handleGetPostStats(postId) {

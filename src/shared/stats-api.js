@@ -14,6 +14,14 @@ export const VIEWER_QUERY = `
       socialStats {
         followerCount
       }
+      adminCollections {
+        id
+        name
+        slug
+        avatar {
+          id
+        }
+      }
     }
   }
 `;
@@ -27,6 +35,49 @@ export const STORY_STATS_QUERY = `
         after: $after
         orderBy: { publishedAt: DESC }
         filter: { published: true }
+      ) {
+        edges {
+          node {
+            id
+            title
+            uniqueSlug
+            mediumUrl
+            firstPublishedAt
+            readingTime
+            clapCount
+            voterCount
+            responsesCount
+            totalStats {
+              presentations
+              views
+              reads
+            }
+            collection {
+              id
+              name
+              slug
+              domain
+            }
+          }
+        }
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+      }
+    }
+  }
+`;
+
+export const PUBLICATION_STORY_STATS_QUERY = `
+  query PublicationStoryStats($publicationId: String!, $first: Int!, $after: String!) {
+    publication(id: $publicationId) {
+      id
+      publicationPostsConnection(
+        first: $first
+        after: $after
+        orderBy: { publishedAt: DESC }
+        filter: { published: true, includeUnlisted: true }
       ) {
         edges {
           node {
@@ -84,6 +135,9 @@ export function fetchViewer() {
     if (!viewer) {
       return null;
     }
+    const adminCollections = Array.isArray(viewer.adminCollections)
+      ? viewer.adminCollections
+      : [];
     return {
       id: viewer.id,
       username: viewer.username,
@@ -92,6 +146,14 @@ export function fetchViewer() {
       mediumMemberAt: viewer.mediumMemberAt,
       followers:
         (viewer.socialStats && viewer.socialStats.followerCount) || 0,
+      collections: adminCollections
+        .filter((collection) => Boolean(collection))
+        .map((collection) => ({
+          id: collection.id,
+          name: collection.name,
+          slug: collection.slug,
+          avatar: (collection.avatar && collection.avatar.id) || '',
+        })),
     };
   });
 }
@@ -112,6 +174,36 @@ export function fetchAllStories(username, after = '', stories = [], pages = 0) {
     if (pageInfo && pageInfo.hasNextPage) {
       return fetchAllStories(
         username,
+        pageInfo.endCursor,
+        nextStories,
+        pages + 1
+      );
+    }
+    return nextStories;
+  });
+}
+
+export function fetchPublicationStories(
+  publicationId,
+  after = '',
+  stories = [],
+  pages = 0
+) {
+  if (pages >= MAX_POSTS_PAGES) {
+    return Promise.resolve(stories);
+  }
+  return graphqlRequest(PUBLICATION_STORY_STATS_QUERY, {
+    publicationId,
+    first: POSTS_PAGE_SIZE,
+    after,
+  }).then(({ publication }) => {
+    const connection = publication && publication.publicationPostsConnection;
+    const edges = (connection && connection.edges) || [];
+    const nextStories = stories.concat(edges.map((edge) => edge.node));
+    const pageInfo = connection && connection.pageInfo;
+    if (pageInfo && pageInfo.hasNextPage) {
+      return fetchPublicationStories(
+        publicationId,
         pageInfo.endCursor,
         nextStories,
         pages + 1
