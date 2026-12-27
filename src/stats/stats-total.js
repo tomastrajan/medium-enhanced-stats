@@ -263,6 +263,10 @@ function updateTableSummary(data) {
   } = data;
   log('update table summary');
   const table = document.querySelector('table');
+  if (!table) {
+    log('stats table not found, skipping table summary');
+    return;
+  }
   let tfoot = table.querySelector('tfoot');
   if (!tfoot) {
     tfoot = document.createElement('tfoot');
