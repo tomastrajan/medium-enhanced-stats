@@ -63,6 +63,29 @@ test('replaceArticleWindow(fromDay) deletes only rows from fromDay onward', asyn
   assert.equal(sums.views, 7); assert.equal(sums.reads, 3);
 });
 
+test('replaceArticleWindow aborts on malformed row without partial delete or patch', async () => {
+  await upsertArticles([article('a1')]);
+  await replaceArticleWindow('a1', null, [
+    row('a1', '2026-12-18', 'MEMBER', 2, 1), row('a1', '2026-12-19', 'MEMBER', 5, 2),
+  ], { lastDailyDay: '2026-12-19' });
+  const bad = { articleId: 'a1', day: '2026-12-20', views: 9 }; // missing membershipType
+  await assert.rejects(() => replaceArticleWindow('a1', null, [bad], { lastDailyDay: '2026-12-20' }));
+  await assert.rejects(() => replaceArticleWindow(
+    'a1', '2026-12-19', [row('a1', '2026-12-20', 'MEMBER', 1, 0), bad], { lastDailyDay: '2026-12-20' },
+  ));
+  const rows = (await getAllDailyStats()).sort((a, b) => a.day.localeCompare(b.day));
+  assert.deepEqual(rows.map((r) => `${r.day}:${r.membershipType}:${r.views}`), ['2026-12-18:MEMBER:2', '2026-12-19:MEMBER:5']);
+  assert.equal((await getAllArticles())[0].lastDailyDay, '2026-12-19');
+});
+
+test('upsertArticles aborts on malformed article leaving earlier puts uncommitted', async () => {
+  await upsertArticles([article('a1')]);
+  await assert.rejects(() => upsertArticles([{ ...article('a1'), title: 'changed' }, article('a2'), { title: 'missing id' }]));
+  const articles = await getAllArticles();
+  assert.deepEqual(articles.map((a) => a.id), ['a1']);
+  assert.equal(articles[0].title, 'T a1');
+});
+
 test('clearStatsData keeps meta, clearAllData clears everything', async () => {
   await setMeta('viewer', { id: 'u1' });
   await upsertArticles([article('a1')]);

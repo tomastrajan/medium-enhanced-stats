@@ -25,6 +25,24 @@ function txDone(tx) {
   });
 }
 
+async function runTx(db, storeNames, fn) {
+  const tx = db.transaction(storeNames, 'readwrite');
+  const done = txDone(tx);
+  try {
+    const result = await fn(tx);
+    await done;
+    return result;
+  } catch (error) {
+    try {
+      tx.abort();
+    } catch {
+      // Transaction already finished (committed or aborted).
+    }
+    await done.catch(() => {});
+    throw error;
+  }
+}
+
 function articleIdRange(articleId, fromDay = null) {
   const lower = fromDay === null ? [articleId] : [articleId, fromDay];
   return IDBKeyRange.bound(lower, [articleId, MAX_KEY]);
@@ -95,61 +113,56 @@ export async function getMeta(key) {
 
 export async function setMeta(key, value) {
   const db = await openStatsDb();
-  const tx = db.transaction(META_STORE, 'readwrite');
-  const done = txDone(tx);
-  tx.objectStore(META_STORE).put({ key, value });
-  await done;
+  await runTx(db, META_STORE, (tx) => {
+    tx.objectStore(META_STORE).put({ key, value });
+  });
 }
 
 export async function deleteMeta(key) {
   const db = await openStatsDb();
-  const tx = db.transaction(META_STORE, 'readwrite');
-  const done = txDone(tx);
-  tx.objectStore(META_STORE).delete(key);
-  await done;
+  await runTx(db, META_STORE, (tx) => {
+    tx.objectStore(META_STORE).delete(key);
+  });
 }
 
 export async function upsertArticles(articles) {
   if (!articles || articles.length === 0) return;
   const db = await openStatsDb();
-  const tx = db.transaction(ARTICLES_STORE, 'readwrite');
-  const done = txDone(tx);
-  const store = tx.objectStore(ARTICLES_STORE);
-  for (const article of articles) store.put(article);
-  await done;
+  await runTx(db, ARTICLES_STORE, (tx) => {
+    const store = tx.objectStore(ARTICLES_STORE);
+    for (const article of articles) store.put(article);
+  });
 }
 
 export async function updateArticle(id, patch) {
   const db = await openStatsDb();
-  const tx = db.transaction(ARTICLES_STORE, 'readwrite');
-  const done = txDone(tx);
-  const store = tx.objectStore(ARTICLES_STORE);
-  const existing = await requestToPromise(store.get(id));
-  if (!existing) {
-    throw new Error(`Article not found: ${id}`);
-  }
-  const updated = { ...existing, ...patch, id: existing.id };
-  store.put(updated);
-  await done;
-  return updated;
+  return runTx(db, ARTICLES_STORE, async (tx) => {
+    const store = tx.objectStore(ARTICLES_STORE);
+    const existing = await requestToPromise(store.get(id));
+    if (!existing) {
+      throw new Error(`Article not found: ${id}`);
+    }
+    const updated = { ...existing, ...patch, id: existing.id };
+    store.put(updated);
+    return updated;
+  });
 }
 
 export async function markMissingArticles(activeIds, now) {
   const active = new Set(activeIds);
   const db = await openStatsDb();
-  const tx = db.transaction(ARTICLES_STORE, 'readwrite');
-  const done = txDone(tx);
-  const store = tx.objectStore(ARTICLES_STORE);
-  const all = await requestToPromise(store.getAll());
-  let count = 0;
-  for (const article of all) {
-    if (!active.has(article.id) && article.active !== false) {
-      store.put({ ...article, active: false, missingSince: now });
-      count += 1;
+  return runTx(db, ARTICLES_STORE, async (tx) => {
+    const store = tx.objectStore(ARTICLES_STORE);
+    const all = await requestToPromise(store.getAll());
+    let count = 0;
+    for (const article of all) {
+      if (!active.has(article.id) && article.active !== false) {
+        store.put({ ...article, active: false, missingSince: now });
+        count += 1;
+      }
     }
-  }
-  await done;
-  return count;
+    return count;
+  });
 }
 
 export async function getAllArticles() {
@@ -166,25 +179,23 @@ export async function getAllDailyStats() {
 
 export async function replaceArticleWindow(articleId, fromDay, rows, patch) {
   const db = await openStatsDb();
-  const tx = db.transaction([STATS_STORE, ARTICLES_STORE], 'readwrite');
-  const done = txDone(tx);
-  const statsStore = tx.objectStore(STATS_STORE);
-  const articlesStore = tx.objectStore(ARTICLES_STORE);
+  return runTx(db, [STATS_STORE, ARTICLES_STORE], async (tx) => {
+    const statsStore = tx.objectStore(STATS_STORE);
+    const articlesStore = tx.objectStore(ARTICLES_STORE);
 
-  const existing = await requestToPromise(articlesStore.get(articleId));
-  if (!existing) {
-    throw new Error(`Article not found: ${articleId}`);
-  }
+    const existing = await requestToPromise(articlesStore.get(articleId));
+    if (!existing) {
+      throw new Error(`Article not found: ${articleId}`);
+    }
 
-  await deleteByCursor(statsStore.index(ARTICLE_DAY_INDEX), articleIdRange(articleId, fromDay));
+    await deleteByCursor(statsStore.index(ARTICLE_DAY_INDEX), articleIdRange(articleId, fromDay));
 
-  for (const row of rows || []) statsStore.put(row);
+    for (const row of rows || []) statsStore.put(row);
 
-  const updated = { ...existing, ...patch, id: existing.id };
-  articlesStore.put(updated);
-
-  await done;
-  return updated;
+    const updated = { ...existing, ...patch, id: existing.id };
+    articlesStore.put(updated);
+    return updated;
+  });
 }
 
 export async function getStoredDailySums(articleId) {
@@ -204,19 +215,17 @@ export async function getStoredDailySums(articleId) {
 
 export async function clearStatsData() {
   const db = await openStatsDb();
-  const tx = db.transaction([ARTICLES_STORE, STATS_STORE], 'readwrite');
-  const done = txDone(tx);
-  tx.objectStore(ARTICLES_STORE).clear();
-  tx.objectStore(STATS_STORE).clear();
-  await done;
+  await runTx(db, [ARTICLES_STORE, STATS_STORE], (tx) => {
+    tx.objectStore(ARTICLES_STORE).clear();
+    tx.objectStore(STATS_STORE).clear();
+  });
 }
 
 export async function clearAllData() {
   const db = await openStatsDb();
-  const tx = db.transaction([META_STORE, ARTICLES_STORE, STATS_STORE], 'readwrite');
-  const done = txDone(tx);
-  tx.objectStore(META_STORE).clear();
-  tx.objectStore(ARTICLES_STORE).clear();
-  tx.objectStore(STATS_STORE).clear();
-  await done;
+  await runTx(db, [META_STORE, ARTICLES_STORE, STATS_STORE], (tx) => {
+    tx.objectStore(META_STORE).clear();
+    tx.objectStore(ARTICLES_STORE).clear();
+    tx.objectStore(STATS_STORE).clear();
+  });
 }
