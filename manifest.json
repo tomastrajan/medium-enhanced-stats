@@ -30,7 +30,8 @@
         "src/libs/rxjs.js",
         "src/stats/stats-total.js",
         "src/partner/partner.js",
-        "src/notifications/notifications.js"
+        "src/notifications/notifications.js",
+        "src/notifications/indicators.js"
       ]
     }
   ],
