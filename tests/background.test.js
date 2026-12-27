@@ -2,6 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 let importCounter = 0;
+
+async function withSilencedConsole(fn) {
+  const originalLog = console.log;
+  const originalError = console.error;
+  console.log = () => {};
+  console.error = () => {};
+  try {
+    return await fn();
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+  }
+}
+
 async function loadBackground(fetchImpl) {
   let onMessage;
   globalThis.fetch = fetchImpl;
@@ -13,9 +27,17 @@ async function loadBackground(fetchImpl) {
       setUninstallURL: () => {},
     },
   };
-  await import(`../src/background.js?test=${++importCounter}`);
+  await withSilencedConsole(() =>
+    import(`../src/background.js?test=${++importCounter}`)
+  );
   return {
-    sendMessage: (message) => new Promise((resolve) => onMessage(message, {}, resolve)),
+    sendMessage: (message) =>
+      withSilencedConsole(
+        () =>
+          new Promise((resolve) => {
+            onMessage(message, {}, resolve);
+          })
+      ),
   };
 }
 
