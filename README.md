@@ -9,15 +9,15 @@ Get it at [Chrome Web Store](https://chrome.google.com/webstore/detail/medium-en
 
 ## Traffic dashboard
 
-Open the popup and click **Open traffic dashboard** (or open `dashboard/build/index.html`) to see per-article traffic over time:
+Open the popup and click **Open traffic dashboard** to see per-article traffic over time:
 
 - **Stories** — every article ranked by views (switchable to reads), with a sparkline; expand a story to see its daily chart and a day-by-day table with views, reads, and member split.
-- **By day** — a calendar heatmap of all stories, with per-day views/reads details in each cell's tooltip.
+- **By day** — a calendar heatmap of the top stories by views, with per-day views/reads details in each cell's tooltip.
 - Filter by date range, hide inactive stories, and compare summary totals (views, reads, active stories).
 
-Data is stored locally in your browser's IndexedDB under `medium-enhanced-stats`; nothing is sent anywhere else.
+Data is stored locally in your browser's IndexedDB under `medium-enhanced-stats`; it is not sent to any third party.
 
-The extension syncs automatically every 6 hours while Chrome is open (automatic syncs are throttled after a recent successful run). Use **Sync now** in the dashboard to refresh immediately. The first sync for each story fetches its full daily history; later syncs only fetch a short recent window.
+The extension syncs automatically every 6 hours while Chrome is open (automatic syncs are throttled after a recent successful run). Use **Sync now** in the dashboard to refresh immediately. The first sync for each story fetches its full daily history; later syncs normally fetch a short recent window.
 
 ### Development
 
