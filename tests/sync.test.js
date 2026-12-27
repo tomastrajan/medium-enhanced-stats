@@ -1,0 +1,180 @@
+import 'fake-indexeddb/auto';
+import test, { beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  clearAllData, setMeta, getMeta, upsertArticles, getAllArticles, getAllDailyStats,
+} from '../src/shared/stats-db.js';
+import { runSync, getSyncStatus, SYNC_THROTTLE_MS, STALE_LOCK_MS } from '../src/sync.js';
+
+const viewer = (overrides = {}) => ({ id: 'user-1', username: 'ion-utale', name: 'Ion Utale', imageId: 'a.png', mediumMemberAt: 0, socialStats: { followerCount: 205 }, ...overrides });
+const storyNode = (id, overrides = {}) => ({
+  id, title: `Story ${id}`, uniqueSlug: `slug-${id}`, mediumUrl: `https://medium.com/${id}`,
+  firstPublishedAt: 1000, readingTime: 1, clapCount: 0, voterCount: 0, responsesCount: 0,
+  totalStats: { presentations: 10, views: 0, reads: 0 }, collection: null, ...overrides,
+});
+const bucket = (dayMs, membershipType, views, reads) => ({
+  dayStartsAt: dayMs, membershipType, readersThatViewedCount: views, readersThatReadCount: reads,
+  readersThatClappedCount: 0, readersThatRepliedCount: 0, readersThatHighlightedCount: 0,
+  readersThatInitiallyFollowedAuthorFromThisPostCount: 0, readersThatRepostedCount: 0,
+});
+const json = (data) => ({ ok: true, status: 200, json: async () => ({ data }) });
+
+function createFetchMock({ viewerData = viewer(), stories = [], dailyByPost = {} } = {}) {
+  const calls = { viewer: 0, stories: 0, daily: [] };
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    if (body.query.includes('ViewerStats')) {
+      calls.viewer++;
+      return json({ viewer: viewerData });
+    }
+    if (body.query.includes('StoryStats')) {
+      calls.stories++;
+      return json({ user: { postsConnection: { edges: stories.map((node) => ({ node })), pageInfo: { hasNextPage: false, endCursor: null } } } });
+    }
+    if (body.query.includes('postStatsDailyBundle')) {
+      const input = body.variables.postStatsDailyBundleInput;
+      calls.daily.push(input);
+      const handler = dailyByPost[input.postId];
+      const buckets = typeof handler === 'function' ? await handler(input) : [];
+      return json({ postStatsDailyBundle: { buckets } });
+    }
+    throw new Error(`Unexpected query: ${body.query}`);
+  };
+  return { fetchImpl, calls };
+}
+
+beforeEach(async () => { await clearAllData(); globalThis.fetch = undefined; });
+
+test('full first sync stores viewer, articles, daily rows and watermark', async () => {
+  const stories = [storyNode('p1', { totalStats: { presentations: 10, views: 6, reads: 2 } })];
+  const dailyByPost = { p1: () => [
+    bucket(1797811200000, 'MEMBER', 5, 2), bucket(1797811200000, 'NONMEMBER', 0, 0),
+    bucket(1797897600000, 'NONMEMBER', 1, 0),
+  ] };
+  const { fetchImpl, calls } = createFetchMock({ stories, dailyByPost });
+  globalThis.fetch = fetchImpl;
+
+  const meta = await runSync({ force: true });
+  assert.equal(meta.state, 'done');
+  assert.deepEqual(meta.summary, { succeeded: 1, failed: 0, reconcileMismatch: 0 });
+  assert.equal(meta.processed, 1); assert.equal(meta.total, 1);
+  assert.deepEqual(await getMeta('viewer'), { id: 'user-1', username: 'ion-utale', name: 'Ion Utale', imageId: 'a.png', followers: 205, isMember: false });
+  assert.deepEqual(await getMeta('sync'), meta);
+  const articles = await getAllArticles();
+  assert.equal(articles.length, 1);
+  assert.equal(articles[0].lastDailyDay, '2026-12-22');
+  assert.equal(articles[0].lifetime.views, 6);
+  const rows = (await getAllDailyStats()).sort((a, b) => a.day.localeCompare(b.day) || a.membershipType.localeCompare(b.membershipType));
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((r) => `${r.day}:${r.membershipType}:${r.views}`), ['2026-12-21:MEMBER:5', '2026-12-22:NONMEMBER:1']);
+  assert.equal(calls.viewer, 1); assert.equal(calls.stories, 1);
+  assert.equal(calls.daily.length, 1);
+  assert.equal(calls.daily[0].fromDayStartsAt, 0);
+  assert.equal(calls.daily[0].postId, 'p1');
+  const status = await getSyncStatus();
+  assert.equal(status.running, false); assert.equal(status.processed, 1); assert.equal(status.total, 1);
+  assert.equal(status.meta.state, 'done');
+});
+
+test('incremental sync rewinds 2 days from lastDailyDay and advances the watermark', async () => {
+  const day = (y, m, d) => Date.UTC(y, m - 1, d);
+  let materialized = [bucket(day(2026, 12, 19), 'MEMBER', 6, 2)];
+  const stories = [storyNode('p1', { totalStats: { presentations: 10, views: 6, reads: 2 } })];
+  const handler = (input) => materialized.filter((b) => b.dayStartsAt >= input.fromDayStartsAt && b.dayStartsAt <= input.toDayStartsAt);
+  let mock = createFetchMock({ stories, dailyByPost: { p1: handler } });
+  globalThis.fetch = mock.fetchImpl;
+  await runSync({ force: true });
+
+  materialized = [
+    bucket(day(2026, 12, 17), 'MEMBER', 0, 0), bucket(day(2026, 12, 19), 'MEMBER', 6, 2),
+    bucket(day(2026, 12, 22), 'NONMEMBER', 2, 1),
+  ];
+  stories[0].totalStats = { presentations: 10, views: 8, reads: 3 };
+  mock = createFetchMock({ stories, dailyByPost: { p1: handler } });
+  globalThis.fetch = mock.fetchImpl;
+  const meta = await runSync({ force: true });
+  assert.equal(meta.state, 'done');
+  assert.equal(mock.calls.daily.length, 1);
+  assert.equal(mock.calls.daily[0].fromDayStartsAt, Date.UTC(2026, 11, 17));
+  const article = (await getAllArticles())[0];
+  assert.equal(article.lastDailyDay, '2026-12-22');
+  const rows = (await getAllDailyStats()).filter((r) => r.articleId === 'p1');
+  assert.deepEqual(rows.map((r) => `${r.day}:${r.views}`).sort(), ['2026-12-19:6', '2026-12-22:2']);
+});
+
+test('partial failure marks failed article and keeps succeeded data', async () => {
+  const stories = [
+    storyNode('p1', { totalStats: { presentations: 1, views: 1, reads: 0 } }),
+    storyNode('p2', { totalStats: { presentations: 1, views: 1, reads: 0 } }),
+  ];
+  const dailyByPost = { p1: () => [bucket(1797811200000, 'MEMBER', 1, 0)], p2: () => { throw new Error('boom'); } };
+  const mock = createFetchMock({ stories, dailyByPost });
+  globalThis.fetch = mock.fetchImpl;
+  const meta = await runSync({ force: true });
+  assert.equal(meta.state, 'partial');
+  assert.deepEqual(meta.summary, { succeeded: 1, failed: 1, reconcileMismatch: 0 });
+  const articles = await getAllArticles();
+  assert.equal(articles.find((a) => a.id === 'p1').lastError, null);
+  assert.equal(articles.find((a) => a.id === 'p2').lastError, 'boom');
+  assert.equal((await getAllDailyStats()).filter((r) => r.articleId === 'p1').length, 1);
+});
+
+test('not logged in returns error without fetching stories', async () => {
+  const mock = createFetchMock({ viewerData: null });
+  globalThis.fetch = mock.fetchImpl;
+  const meta = await runSync({ force: true });
+  assert.equal(meta.state, 'error');
+  assert.equal(meta.errorCode, 'not-logged-in');
+  assert.match(meta.errorMessage, /logged in/i);
+  assert.equal(mock.calls.stories, 0);
+  assert.equal((await getAllArticles()).length, 0);
+});
+
+test('auto sync is throttled for an hour, force bypasses it', async () => {
+  globalThis.fetch = createFetchMock({ stories: [storyNode('p1')] }).fetchImpl;
+  const first = await runSync({ force: true });
+  let mock = createFetchMock({ stories: [storyNode('p1')] });
+  globalThis.fetch = mock.fetchImpl;
+  const throttled = await runSync();
+  assert.equal(throttled.finishedAt, first.finishedAt);
+  assert.equal(mock.calls.viewer, 0);
+  await runSync({ force: true });
+  assert.equal(mock.calls.viewer, 1);
+  await setMeta('sync', { ...first, finishedAt: Date.now() - SYNC_THROTTLE_MS - 1 });
+  mock = createFetchMock({ stories: [storyNode('p1')] });
+  globalThis.fetch = mock.fetchImpl;
+  await runSync();
+  assert.equal(mock.calls.viewer, 1);
+});
+
+test('fresh running lock blocks a new sync; stale lock is ignored', async () => {
+  const running = { state: 'running', startedAt: Date.now() - 1000, finishedAt: null, processed: 0, total: 2, currentTitle: null, errorCode: null, errorMessage: null, summary: null, storedViewer: null, currentViewer: null };
+  await setMeta('sync', running);
+  let mock = createFetchMock({ stories: [storyNode('p1')] });
+  globalThis.fetch = mock.fetchImpl;
+  const blocked = await runSync({ force: true });
+  assert.equal(blocked.state, 'running'); assert.equal(mock.calls.viewer, 0);
+
+  await setMeta('sync', { ...running, startedAt: Date.now() - STALE_LOCK_MS - 1000 });
+  const resumed = await runSync({ force: true });
+  assert.equal(resumed.state, 'done'); assert.equal(mock.calls.viewer, 1);
+});
+
+test('concurrent runSync calls share one in-flight sync', async () => {
+  let releaseViewer;
+  const gate = new Promise((resolve) => { releaseViewer = resolve; });
+  const { fetchImpl, calls } = createFetchMock({ stories: [storyNode('p1')] });
+  globalThis.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    if (body.query.includes('ViewerStats')) { await gate; }
+    return fetchImpl(url, options);
+  };
+  const p1 = runSync({ force: true });
+  const p2 = runSync({ force: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(calls.viewer, 0);
+  releaseViewer();
+  const [m1, m2] = await Promise.all([p1, p2]);
+  assert.equal(m1.state, 'done'); assert.equal(m2.state, 'done');
+  assert.equal(calls.viewer, 1);
+});
