@@ -178,3 +178,117 @@ test('concurrent runSync calls share one in-flight sync', async () => {
   assert.equal(m1.state, 'done'); assert.equal(m2.state, 'done');
   assert.equal(calls.viewer, 1);
 });
+
+test('incremental gap triggers one full-history refetch and clears flags when totals match', async () => {
+  const day = (y, m, d) => Date.UTC(y, m - 1, d);
+  const stories = [storyNode('p1', { totalStats: { presentations: 10, views: 10, reads: 5 } })];
+  const fullHistory = [bucket(day(2026, 12, 19), 'MEMBER', 10, 5)];
+  let second = false;
+  const handler = (input) => {
+    if (!second) return fullHistory.filter((b) => b.dayStartsAt >= input.fromDayStartsAt);
+    return input.fromDayStartsAt === 0 ? fullHistory : [bucket(day(2026, 12, 19), 'MEMBER', 0, 0)];
+  };
+  let mock = createFetchMock({ stories, dailyByPost: { p1: handler } });
+  globalThis.fetch = mock.fetchImpl;
+  await runSync({ force: true });
+
+  second = true;
+  mock = createFetchMock({ stories, dailyByPost: { p1: handler } });
+  globalThis.fetch = mock.fetchImpl;
+  const meta = await runSync({ force: true });
+  assert.equal(meta.state, 'done');
+  assert.equal(meta.summary.reconcileMismatch, 0);
+  assert.equal(mock.calls.daily.length, 2);
+  assert.ok(mock.calls.daily[0].fromDayStartsAt > 0);
+  assert.equal(mock.calls.daily[1].fromDayStartsAt, 0);
+  const article = (await getAllArticles())[0];
+  assert.equal(article.reconcileMismatch, false);
+  assert.equal(article.needsFullSync, false);
+  assert.equal((await getAllDailyStats()).reduce((s, r) => s + r.views, 0), 10);
+});
+
+test('persistent mismatch is flagged once and not refetched every sync', async () => {
+  const stories = [storyNode('p1', { totalStats: { presentations: 10, views: 10, reads: 5 } })];
+  const partial = () => [bucket(1797811200000, 'MEMBER', 5, 2)];
+  let mock = createFetchMock({ stories, dailyByPost: { p1: partial } });
+  globalThis.fetch = mock.fetchImpl;
+  const first = await runSync({ force: true });
+  assert.equal(first.state, 'done');
+  assert.equal(first.summary.reconcileMismatch, 1);
+  assert.equal(mock.calls.daily.length, 1);
+  let article = (await getAllArticles())[0];
+  assert.equal(article.reconcileMismatch, true);
+  assert.equal(article.needsFullSync, false);
+
+  mock = createFetchMock({ stories, dailyByPost: { p1: partial } });
+  globalThis.fetch = mock.fetchImpl;
+  await runSync({ force: true });
+  assert.equal(mock.calls.daily.length, 1);
+  assert.ok(mock.calls.daily[0].fromDayStartsAt > 0);
+});
+
+test('stories dropped from StoryStats are marked inactive and keep history', async () => {
+  const p1 = storyNode('p1', { totalStats: { presentations: 1, views: 1, reads: 0 } });
+  const p2 = storyNode('p2', { totalStats: { presentations: 1, views: 1, reads: 0 } });
+  const dailyByPost = {
+    p1: () => [bucket(1797811200000, 'MEMBER', 1, 0)], p2: () => [bucket(1797811200000, 'MEMBER', 1, 0)],
+  };
+  let mock = createFetchMock({ stories: [p1, p2], dailyByPost });
+  globalThis.fetch = mock.fetchImpl;
+  await runSync({ force: true });
+
+  mock = createFetchMock({ stories: [p1], dailyByPost });
+  globalThis.fetch = mock.fetchImpl;
+  await runSync({ force: true });
+  let articles = await getAllArticles();
+  assert.equal(articles.find((a) => a.id === 'p2').active, false);
+  assert.equal(typeof articles.find((a) => a.id === 'p2').missingSince, 'number');
+  assert.equal((await getAllDailyStats()).filter((r) => r.articleId === 'p2').length, 1);
+
+  mock = createFetchMock({ stories: [p1, p2], dailyByPost });
+  globalThis.fetch = mock.fetchImpl;
+  await runSync({ force: true });
+  articles = await getAllArticles();
+  assert.equal(articles.find((a) => a.id === 'p2').active, true);
+  assert.equal(articles.find((a) => a.id === 'p2').missingSince, null);
+});
+
+test('viewer mismatch blocks sync without touching data; replaceViewerData switches account', async () => {
+  const aViewer = viewer();
+  const bViewer = viewer({ id: 'user-2', username: 'other-user', name: 'Other' });
+  const dailyByPost = { p1: () => [bucket(1797811200000, 'MEMBER', 1, 0)], p2: () => [bucket(1797811200000, 'MEMBER', 1, 0)] };
+  let mock = createFetchMock({ viewerData: aViewer, stories: [storyNode('p1', { totalStats: { presentations: 1, views: 1, reads: 0 } })], dailyByPost });
+  globalThis.fetch = mock.fetchImpl;
+  await runSync({ force: true });
+
+  mock = createFetchMock({ viewerData: bViewer, stories: [storyNode('p2', { totalStats: { presentations: 1, views: 1, reads: 0 } })], dailyByPost });
+  globalThis.fetch = mock.fetchImpl;
+  const mismatch = await runSync({ force: true });
+  assert.equal(mismatch.state, 'error');
+  assert.equal(mismatch.errorCode, 'viewer-mismatch');
+  assert.deepEqual(mismatch.storedViewer, { id: 'user-1', username: 'ion-utale' });
+  assert.deepEqual(mismatch.currentViewer, { id: 'user-2', username: 'other-user' });
+  assert.equal(mock.calls.stories, 0);
+  assert.deepEqual((await getAllArticles()).map((a) => a.id), ['p1']);
+  assert.equal((await getMeta('viewer')).id, 'user-1');
+
+  const { replaceViewerData } = await import('../src/sync.js');
+  const replaced = await replaceViewerData();
+  assert.equal(replaced.state, 'done');
+  assert.equal((await getMeta('viewer')).id, 'user-2');
+  assert.deepEqual((await getAllArticles()).map((a) => a.id), ['p2']);
+});
+
+test('needsFullSync forces full-history window on next sync', async () => {
+  const day = (y, m, d) => Date.UTC(y, m - 1, d);
+  const p1 = storyNode('p1', { totalStats: { presentations: 1, views: 5, reads: 0 } });
+  let mock = createFetchMock({ stories: [p1], dailyByPost: { p1: () => [bucket(day(2026, 12, 19), 'MEMBER', 5, 0)] } });
+  globalThis.fetch = mock.fetchImpl;
+  await runSync({ force: true });
+  await upsertArticles([{ ...(await getAllArticles())[0], needsFullSync: true }]);
+
+  mock = createFetchMock({ stories: [p1], dailyByPost: { p1: () => [bucket(day(2026, 12, 19), 'MEMBER', 5, 0)] } });
+  globalThis.fetch = mock.fetchImpl;
+  await runSync({ force: true });
+  assert.equal(mock.calls.daily[0].fromDayStartsAt, 0);
+});

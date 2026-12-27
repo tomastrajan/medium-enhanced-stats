@@ -8,17 +8,21 @@ import {
   computeSyncWindow,
   mapDailyBucketsToRows,
   nextWatermark,
+  hasStoredDeficit,
   toArticleBase,
   mapWithConcurrency,
 } from './shared/sync-helpers.js';
 import {
   getMeta,
   setMeta,
+  deleteMeta,
   upsertArticles,
   updateArticle,
   markMissingArticles,
   getAllArticles,
   replaceArticleWindow,
+  getStoredDailySums,
+  clearStatsData,
 } from './shared/stats-db.js';
 
 export const SYNC_THROTTLE_MS = 60 * 60 * 1000;
@@ -82,6 +86,55 @@ function toStoredViewer(viewer) {
   };
 }
 
+async function reconcileArticle(article, { window, current, syncedAt }) {
+  const storedSums = await getStoredDailySums(article.id);
+  const deficit = hasStoredDeficit(storedSums, article.lifetime);
+
+  if (article.reconcileMismatch) {
+    if (!deficit) {
+      await updateArticle(article.id, {
+        reconcileMismatch: false,
+        ...(article.needsFullSync ? { needsFullSync: false } : {}),
+      });
+    } else if (article.needsFullSync) {
+      await updateArticle(article.id, { needsFullSync: false });
+    }
+    return;
+  }
+
+  if (!deficit) {
+    if (article.needsFullSync) {
+      await updateArticle(article.id, { needsFullSync: false });
+    }
+    return;
+  }
+
+  if (window.full) {
+    await updateArticle(article.id, { needsFullSync: false, reconcileMismatch: true });
+    return;
+  }
+
+  await updateArticle(article.id, { needsFullSync: true });
+  const buckets = await fetchPostDailyStats(article.id, 0, syncedAt);
+  const rows = mapDailyBucketsToRows(article.id, buckets, syncedAt);
+  const watermark = nextWatermark({
+    previousDay: current.lastDailyDay,
+    buckets,
+    lifetime: article.lifetime,
+    todayKey: toDayKey(syncedAt),
+  });
+  await replaceArticleWindow(article.id, null, rows, {
+    lastDailyDay: watermark,
+    lastSyncedAt: syncedAt,
+    lastError: null,
+    needsFullSync: false,
+  });
+  const fullSums = await getStoredDailySums(article.id);
+  await updateArticle(article.id, {
+    reconcileMismatch: hasStoredDeficit(fullSums, article.lifetime),
+  });
+}
+
 function mergeArticle(node, existing, now) {
   const base = toArticleBase(node, now);
   const previous = existing || {};
@@ -124,6 +177,21 @@ async function doRunSync({ force }) {
       errorCode: 'not-logged-in',
       errorMessage: NOT_LOGGED_IN_MESSAGE,
     });
+    await setMeta('sync', meta);
+    return meta;
+  }
+
+  const storedViewer = (await getMeta('viewer')) ?? null;
+  if (storedViewer && storedViewer.id !== viewer.id) {
+    const meta = {
+      ...errorMeta({
+        startedAt,
+        errorCode: 'viewer-mismatch',
+        errorMessage: `Logged in as @${viewer.username}, saved data belongs to @${storedViewer.username}.`,
+      }),
+      storedViewer: { id: storedViewer.id, username: storedViewer.username },
+      currentViewer: { id: viewer.id, username: viewer.username },
+    };
     await setMeta('sync', meta);
     return meta;
   }
@@ -195,7 +263,7 @@ async function doRunSync({ force }) {
         lifetime: article.lifetime,
         todayKey: toDayKey(syncedAt),
       });
-      await replaceArticleWindow(
+      const current = await replaceArticleWindow(
         article.id,
         window.full ? null : window.fromDay,
         rows,
@@ -205,6 +273,7 @@ async function doRunSync({ force }) {
           lastError: null,
         }
       );
+      await reconcileArticle(article, { window, current, syncedAt });
       succeeded += 1;
     } catch (error) {
       failed += 1;
@@ -219,6 +288,11 @@ async function doRunSync({ force }) {
     }
   });
 
+  const finalArticles = await getAllArticles();
+  const reconcileMismatch = finalArticles.filter(
+    (article) => article.reconcileMismatch === true
+  ).length;
+
   const finalMeta = {
     state: failed === 0 ? 'done' : 'partial',
     startedAt,
@@ -228,7 +302,7 @@ async function doRunSync({ force }) {
     currentTitle: null,
     errorCode: null,
     errorMessage: null,
-    summary: { succeeded, failed, reconcileMismatch: 0 },
+    summary: { succeeded, failed, reconcileMismatch },
     storedViewer: null,
     currentViewer: null,
   };
@@ -245,6 +319,12 @@ export function runSync({ force = false } = {}) {
     progress = null;
   });
   return activeSync;
+}
+
+export async function replaceViewerData() {
+  await clearStatsData();
+  await deleteMeta('viewer');
+  return runSync({ force: true });
 }
 
 export async function getSyncStatus() {
