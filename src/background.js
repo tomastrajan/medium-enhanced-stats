@@ -81,36 +81,55 @@ function startBackgroundSync() {
 }
 
 function ensureSyncAlarm() {
+  if (!chrome.alarms || typeof chrome.alarms.create !== 'function') {
+    return;
+  }
   chrome.alarms.create(SYNC_ALARM_NAME, {
     periodInMinutes: SYNC_ALARM_PERIOD_MINUTES,
   });
 }
 
-chrome.runtime.onInstalled.addListener((details) => {
-  const isInstallOrUpdate = ['install', 'update'].includes(details.reason);
-  if (isInstallOrUpdate) {
-    const feedbackFormId =
-      '1FAIpQLSdItN10f-8zD6amnFu-WfjTB8rq_ACeHW3r-WRse0N620-UNQ';
-    const feedbackFormUrl = `https://docs.google.com/forms/d/e/${feedbackFormId}/viewform`;
-    if (chrome.runtime.setUninstallURL) {
-      chrome.runtime.setUninstallURL(feedbackFormUrl);
+if (
+  chrome.runtime.onInstalled &&
+  typeof chrome.runtime.onInstalled.addListener === 'function'
+) {
+  chrome.runtime.onInstalled.addListener((details) => {
+    const isInstallOrUpdate = ['install', 'update'].includes(details.reason);
+    if (isInstallOrUpdate) {
+      const feedbackFormId =
+        '1FAIpQLSdItN10f-8zD6amnFu-WfjTB8rq_ACeHW3r-WRse0N620-UNQ';
+      const feedbackFormUrl = `https://docs.google.com/forms/d/e/${feedbackFormId}/viewform`;
+      if (chrome.runtime.setUninstallURL) {
+        chrome.runtime.setUninstallURL(feedbackFormUrl);
+      }
     }
-  }
-  ensureSyncAlarm();
-  if (isInstallOrUpdate) {
-    startBackgroundSync();
-  }
-});
+    ensureSyncAlarm();
+    if (isInstallOrUpdate) {
+      startBackgroundSync();
+    }
+  });
+}
 
-chrome.runtime.onStartup.addListener(() => {
-  ensureSyncAlarm();
-});
+if (
+  chrome.runtime.onStartup &&
+  typeof chrome.runtime.onStartup.addListener === 'function'
+) {
+  chrome.runtime.onStartup.addListener(() => {
+    ensureSyncAlarm();
+  });
+}
 
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm && alarm.name === SYNC_ALARM_NAME) {
-    startBackgroundSync();
-  }
-});
+if (
+  chrome.alarms &&
+  chrome.alarms.onAlarm &&
+  typeof chrome.alarms.onAlarm.addListener === 'function'
+) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm && alarm.name === SYNC_ALARM_NAME) {
+      startBackgroundSync();
+    }
+  });
+}
 
 function handleGetTotals() {
   timer('user');

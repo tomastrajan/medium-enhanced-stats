@@ -6,6 +6,8 @@
   "description": "Google Chrome Extension for enhanced Medium stats",
   "scripts": {
     "build:dashboard": "pnpm --dir dashboard build",
+    "build:firefox": "node scripts/build-firefox.mjs",
+    "build:safari": "node scripts/build-safari.mjs",
     "test": "node --test tests/*.test.js",
     "test:dashboard": "pnpm --dir dashboard test"
   },

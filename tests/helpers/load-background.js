@@ -13,7 +13,7 @@ async function withSilencedConsole(fn) {
   }
 }
 
-export async function loadBackground({ fetchImpl }) {
+export async function loadBackground({ fetchImpl, alarms = true }) {
   const listeners = {};
   const alarmCalls = [];
   const chrome = {
@@ -25,11 +25,13 @@ export async function loadBackground({ fetchImpl }) {
       getPlatformInfo: async () => ({}),
       lastError: undefined,
     },
-    alarms: {
+  };
+  if (alarms) {
+    chrome.alarms = {
       create: (name, info) => { alarmCalls.push({ name, info }); },
       onAlarm: { addListener: (fn) => { listeners.onAlarm = fn; } },
-    },
-  };
+    };
+  }
   globalThis.chrome = chrome;
   globalThis.fetch = fetchImpl;
   globalThis.self = { performance: globalThis.performance };
