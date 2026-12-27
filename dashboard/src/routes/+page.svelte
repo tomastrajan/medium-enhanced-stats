@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import {
+    buildHeatmap,
     buildStorySummaries,
+    getRangeDays,
     getRangeTotals,
     sortStorySummaries,
     type Article,
@@ -19,6 +21,7 @@
     type Viewer,
   } from '../lib/dashboard-data';
   import { toDayKey } from '../../../src/shared/sync-helpers.js';
+  import ByDayHeatmap from '../lib/components/ByDayHeatmap.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import ErrorBanner from '../lib/components/ErrorBanner.svelte';
   import RangePicker from '../lib/components/RangePicker.svelte';
@@ -51,6 +54,14 @@
     ),
   );
   const totals = $derived(getRangeTotals(summaries));
+  const rangeDays = $derived(getRangeDays(range, todayDay));
+  const heatmap = $derived(
+    buildHeatmap(sortStorySummaries(summaries, 'views'), {
+      limit: 15,
+      startDay: rangeDays.startDay,
+      endDay: rangeDays.endDay,
+    }),
+  );
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -219,7 +230,7 @@
           onIncludeInactiveChange={(v) => (includeInactive = v)}
         />
       {:else}
-        <p class="placeholder">By day view</p>
+        <ByDayHeatmap {heatmap} />
       {/if}
     {/if}
   {/if}
@@ -249,10 +260,5 @@
   .view-tabs {
     display: flex;
     gap: 0.375rem;
-  }
-
-  .placeholder {
-    margin: 0;
-    color: var(--color-muted);
   }
 </style>

@@ -55,4 +55,21 @@ describe('dashboard page', () => {
     await fireEvent.click(screen.getByRole('button', { name: '7 days' }));
     expect(screen.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true');
   });
+
+  it('switches to the by-day heatmap and shows story cell counts for today', async () => {
+    loadDashboardData.mockResolvedValue({
+      articles: [article], dailyStats: [row],
+      viewer: { name: 'Ion Utale', username: 'ion-utale' }, sync: doneMeta,
+    });
+    syncNow.mockResolvedValue(doneMeta);
+    const { container } = render(Page);
+    expect(await screen.findByText('Story One')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'By day' }));
+    expect(screen.getByRole('button', { name: 'By day' })).toHaveAttribute('aria-pressed', 'true');
+    const cell = container.querySelector(`[data-article-id="a1"][data-day="${todayDay}"]`);
+    expect(cell).not.toBeNull();
+    expect(cell?.getAttribute('title')).toContain('5 views, 2 reads');
+    await fireEvent.click(screen.getByRole('button', { name: 'Stories' }));
+    expect(container.querySelector(`[data-article-id="a1"][data-day="${todayDay}"]`)).toBeNull();
+  });
 });
