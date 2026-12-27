@@ -440,7 +440,15 @@ function scrollToBarChart() {
 }
 
 function isNewPage() {
-  return urlIncludes('stats') && !document.querySelector('table tfoot');
+  return (
+    urlIncludes('stats') &&
+    isLegacyStatsLayout() &&
+    !document.querySelector('table tfoot')
+  );
+}
+
+function isLegacyStatsLayout() {
+  return !!document.querySelector('table thead th:nth-child(5) button');
 }
 
 function urlIncludes(text) {
