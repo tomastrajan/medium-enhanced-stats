@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   clearAllData, setMeta, getMeta, upsertArticles, getAllArticles, getAllDailyStats,
 } from '../src/shared/stats-db.js';
-import { runSync, getSyncStatus, SYNC_THROTTLE_MS, STALE_LOCK_MS } from '../src/sync.js';
+import { runSync, getSyncStatus, replaceViewerData, recordSyncFailure, SYNC_THROTTLE_MS, STALE_LOCK_MS } from '../src/sync.js';
 
 const viewer = (overrides = {}) => ({ id: 'user-1', username: 'ion-utale', name: 'Ion Utale', imageId: 'a.png', mediumMemberAt: 0, socialStats: { followerCount: 205 }, ...overrides });
 const storyNode = (id, overrides = {}) => ({
@@ -147,17 +147,52 @@ test('auto sync is throttled for an hour, force bypasses it', async () => {
   assert.equal(mock.calls.viewer, 1);
 });
 
-test('fresh running lock blocks a new sync; stale lock is ignored', async () => {
+test('stored running lock with no live sync is interrupted and recovered', async () => {
   const running = { state: 'running', startedAt: Date.now() - 1000, finishedAt: null, processed: 0, total: 2, currentTitle: null, errorCode: null, errorMessage: null, summary: null, storedViewer: null, currentViewer: null };
   await setMeta('sync', running);
+  let status = await getSyncStatus();
+  assert.equal(status.running, false);
+  assert.equal(status.interrupted, true);
+  assert.equal(status.meta.state, 'running');
+
   let mock = createFetchMock({ stories: [storyNode('p1')] });
   globalThis.fetch = mock.fetchImpl;
-  const blocked = await runSync({ force: true });
-  assert.equal(blocked.state, 'running'); assert.equal(mock.calls.viewer, 0);
+  const recovered = await runSync({ force: true });
+  assert.equal(recovered.state, 'done'); assert.equal(mock.calls.viewer, 1);
 
   await setMeta('sync', { ...running, startedAt: Date.now() - STALE_LOCK_MS - 1000 });
-  const resumed = await runSync({ force: true });
+  status = await getSyncStatus();
+  assert.equal(status.running, false);
+  assert.equal(status.interrupted, true);
+  mock = createFetchMock({ stories: [storyNode('p1')] });
+  globalThis.fetch = mock.fetchImpl;
+  const resumed = await runSync();
   assert.equal(resumed.state, 'done'); assert.equal(mock.calls.viewer, 1);
+});
+
+test('live sync is reported running, not interrupted', async () => {
+  let releaseViewer;
+  const gate = new Promise((resolve) => { releaseViewer = resolve; });
+  let markViewerRequested;
+  const viewerRequested = new Promise((resolve) => { markViewerRequested = resolve; });
+  const { fetchImpl } = createFetchMock({ stories: [storyNode('p1')] });
+  globalThis.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    if (body.query.includes('ViewerStats')) {
+      markViewerRequested();
+      await gate;
+    }
+    return fetchImpl(url, options);
+  };
+  const syncing = runSync({ force: true });
+  await viewerRequested;
+  const status = await getSyncStatus();
+  assert.equal(status.running, true);
+  assert.equal(status.interrupted, false);
+  assert.equal(status.meta.state, 'running');
+  releaseViewer();
+  assert.equal((await syncing).state, 'done');
+  assert.equal((await getSyncStatus()).running, false);
 });
 
 test('concurrent runSync calls share one in-flight sync', async () => {
@@ -272,11 +307,84 @@ test('viewer mismatch blocks sync without touching data; replaceViewerData switc
   assert.deepEqual((await getAllArticles()).map((a) => a.id), ['p1']);
   assert.equal((await getMeta('viewer')).id, 'user-1');
 
-  const { replaceViewerData } = await import('../src/sync.js');
   const replaced = await replaceViewerData();
   assert.equal(replaced.state, 'done');
   assert.equal((await getMeta('viewer')).id, 'user-2');
   assert.deepEqual((await getAllArticles()).map((a) => a.id), ['p2']);
+});
+
+test('error meta preserves the last successful sync timestamp', async () => {
+  globalThis.fetch = createFetchMock({ stories: [storyNode('p1')] }).fetchImpl;
+  const ok = await runSync({ force: true });
+  assert.equal(ok.state, 'done');
+  assert.equal(ok.lastSuccessfulAt, ok.finishedAt);
+
+  globalThis.fetch = async () => { throw new Error('network down'); };
+  const failed = await runSync({ force: true });
+  assert.equal(failed.state, 'error');
+  assert.equal(failed.errorCode, 'request-failed');
+  assert.equal(failed.errorMessage, 'network down');
+  assert.equal(failed.lastSuccessfulAt, ok.finishedAt);
+  assert.ok(failed.finishedAt >= ok.finishedAt);
+  assert.equal((await getMeta('sync')).lastSuccessfulAt, ok.finishedAt);
+});
+
+test('recordSyncFailure persists an error meta and preserves lastSuccessfulAt', async () => {
+  globalThis.fetch = createFetchMock({ stories: [storyNode('p1')] }).fetchImpl;
+  const ok = await runSync({ force: true });
+  const meta = await recordSyncFailure(new Error('unexpected boom'));
+  assert.equal(meta.state, 'error');
+  assert.equal(meta.errorMessage, 'unexpected boom');
+  assert.equal(meta.lastSuccessfulAt, ok.finishedAt);
+  assert.deepEqual(await getMeta('sync'), meta);
+});
+
+test('replaceViewerData waits for an in-flight sync before clearing and starting fresh', async () => {
+  let releaseOldDaily;
+  const oldDailyGate = new Promise((resolve) => { releaseOldDaily = resolve; });
+  let markOldDailyStarted;
+  const oldDailyStarted = new Promise((resolve) => { markOldDailyStarted = resolve; });
+  const oldMock = createFetchMock({
+    viewerData: viewer(),
+    stories: [storyNode('p1', { totalStats: { presentations: 1, views: 1, reads: 0 } })],
+    dailyByPost: {
+      p1: async () => {
+        markOldDailyStarted();
+        await oldDailyGate;
+        return [bucket(1797811200000, 'MEMBER', 1, 0)];
+      },
+    },
+  });
+  globalThis.fetch = oldMock.fetchImpl;
+  const oldSync = runSync({ force: true });
+  await oldDailyStarted;
+
+  const newMock = createFetchMock({
+    viewerData: viewer({ id: 'user-2', username: 'other-user', name: 'Other' }),
+    stories: [storyNode('p2', { totalStats: { presentations: 1, views: 1, reads: 0 } })],
+    dailyByPost: { p2: () => [bucket(1797811200000, 'MEMBER', 1, 0)] },
+  });
+  globalThis.fetch = newMock.fetchImpl;
+  let replaceSettled = false;
+  const replacePromise = replaceViewerData().then((meta) => {
+    replaceSettled = true;
+    return meta;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(replaceSettled, false);
+  assert.equal(newMock.calls.viewer, 0);
+  assert.equal((await getMeta('viewer')).id, 'user-1');
+  assert.deepEqual((await getAllArticles()).map((a) => a.id), ['p1']);
+
+  releaseOldDaily();
+  assert.equal((await oldSync).state, 'done');
+  const replaced = await replacePromise;
+  assert.equal(replaced.state, 'done');
+  assert.equal(replaced.lastSuccessfulAt, replaced.finishedAt);
+  assert.equal(newMock.calls.viewer, 1);
+  assert.equal((await getMeta('viewer')).id, 'user-2');
+  assert.deepEqual((await getAllArticles()).map((a) => a.id), ['p2']);
+  assert.ok((await getAllDailyStats()).every((row) => row.articleId === 'p2'));
 });
 
 test('needsFullSync forces full-history window on next sync', async () => {

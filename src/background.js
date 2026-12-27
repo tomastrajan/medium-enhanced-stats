@@ -4,7 +4,7 @@ import {
   fetchViewer,
   mapStory,
 } from './shared/stats-api.js';
-import { runSync, getSyncStatus, replaceViewerData } from './sync.js';
+import { runSync, getSyncStatus, replaceViewerData, recordSyncFailure } from './sync.js';
 
 const timers = {};
 const SYNC_ALARM_NAME = 'mes-sync-daily-stats';
@@ -60,9 +60,24 @@ function withKeepAlive(promise) {
     return promise;
   }
   const interval = setInterval(() => {
-    chrome.runtime.getPlatformInfo();
+    const info = chrome.runtime.getPlatformInfo();
+    if (info && typeof info.catch === 'function') {
+      info.catch(() => {});
+    }
   }, KEEPALIVE_INTERVAL_MS);
   return promise.finally(() => clearInterval(interval));
+}
+
+function startBackgroundSync() {
+  return withKeepAlive(runSync()).catch((error) => {
+    console.error('Medium Enhanced Stats [background] - sync failed', error);
+    return recordSyncFailure(error).catch((recordError) => {
+      console.error(
+        'Medium Enhanced Stats [background] - failed to record sync error',
+        recordError
+      );
+    });
+  });
 }
 
 function ensureSyncAlarm() {
@@ -83,7 +98,7 @@ chrome.runtime.onInstalled.addListener((details) => {
   }
   ensureSyncAlarm();
   if (isInstallOrUpdate) {
-    withKeepAlive(runSync());
+    startBackgroundSync();
   }
 });
 
@@ -93,7 +108,7 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm && alarm.name === SYNC_ALARM_NAME) {
-    withKeepAlive(runSync());
+    startBackgroundSync();
   }
 });
 

@@ -34,14 +34,7 @@ const REQUEST_FAILED_MESSAGE = 'Medium request failed';
 
 let activeSync = null;
 let progress = null;
-
-function isFreshLock(meta) {
-  return (
-    meta.state === 'running' &&
-    typeof meta.startedAt === 'number' &&
-    Date.now() - meta.startedAt < STALE_LOCK_MS
-  );
-}
+let liveStartedAt = null;
 
 function isThrottled(meta) {
   return (
@@ -51,7 +44,19 @@ function isThrottled(meta) {
   );
 }
 
-function errorMeta({ startedAt, errorCode, errorMessage }) {
+function lastSuccessfulFromMeta(meta) {
+  if (!meta) return null;
+  if (typeof meta.lastSuccessfulAt === 'number') return meta.lastSuccessfulAt;
+  if (
+    (meta.state === 'done' || meta.state === 'partial') &&
+    typeof meta.finishedAt === 'number'
+  ) {
+    return meta.finishedAt;
+  }
+  return null;
+}
+
+function errorMeta({ startedAt, errorCode, errorMessage, lastSuccessfulAt = null }) {
   return {
     state: 'error',
     startedAt,
@@ -64,14 +69,16 @@ function errorMeta({ startedAt, errorCode, errorMessage }) {
     summary: null,
     storedViewer: null,
     currentViewer: null,
+    lastSuccessfulAt,
   };
 }
 
-function requestFailedMeta(startedAt, error) {
+function requestFailedMeta(startedAt, error, lastSuccessfulAt = null) {
   return errorMeta({
     startedAt,
     errorCode: 'request-failed',
     errorMessage: (error && error.message) || REQUEST_FAILED_MESSAGE,
+    lastSuccessfulAt,
   });
 }
 
@@ -153,20 +160,19 @@ function mergeArticle(node, existing, now) {
 
 async function doRunSync({ force }) {
   const storedSync = (await getMeta('sync')) ?? null;
-  if (storedSync && isFreshLock(storedSync)) {
-    return storedSync;
-  }
   if (!force && storedSync && isThrottled(storedSync)) {
     return storedSync;
   }
 
+  const lastSuccessfulAt = lastSuccessfulFromMeta(storedSync);
   const startedAt = Date.now();
+  liveStartedAt = startedAt;
 
   let viewer;
   try {
     viewer = await fetchViewer();
   } catch (error) {
-    const meta = requestFailedMeta(startedAt, error);
+    const meta = requestFailedMeta(startedAt, error, lastSuccessfulAt);
     await setMeta('sync', meta);
     return meta;
   }
@@ -176,6 +182,7 @@ async function doRunSync({ force }) {
       startedAt,
       errorCode: 'not-logged-in',
       errorMessage: NOT_LOGGED_IN_MESSAGE,
+      lastSuccessfulAt,
     });
     await setMeta('sync', meta);
     return meta;
@@ -188,6 +195,7 @@ async function doRunSync({ force }) {
         startedAt,
         errorCode: 'viewer-mismatch',
         errorMessage: `Logged in as @${viewer.username}, saved data belongs to @${storedViewer.username}.`,
+        lastSuccessfulAt,
       }),
       storedViewer: { id: storedViewer.id, username: storedViewer.username },
       currentViewer: { id: viewer.id, username: viewer.username },
@@ -202,7 +210,7 @@ async function doRunSync({ force }) {
   try {
     stories = await fetchAllStories(viewer.username);
   } catch (error) {
-    const meta = requestFailedMeta(startedAt, error);
+    const meta = requestFailedMeta(startedAt, error, lastSuccessfulAt);
     await setMeta('sync', meta);
     return meta;
   }
@@ -231,6 +239,7 @@ async function doRunSync({ force }) {
     summary: null,
     storedViewer: null,
     currentViewer: null,
+    lastSuccessfulAt,
   };
   await setMeta('sync', runningMeta);
 
@@ -293,10 +302,11 @@ async function doRunSync({ force }) {
     (article) => article.reconcileMismatch === true
   ).length;
 
+  const finishedAt = Date.now();
   const finalMeta = {
     state: failed === 0 ? 'done' : 'partial',
     startedAt,
-    finishedAt: Date.now(),
+    finishedAt,
     processed: syncProgress.processed,
     total: syncProgress.total,
     currentTitle: null,
@@ -305,9 +315,21 @@ async function doRunSync({ force }) {
     summary: { succeeded, failed, reconcileMismatch },
     storedViewer: null,
     currentViewer: null,
+    lastSuccessfulAt: finishedAt,
   };
   await setMeta('sync', finalMeta);
   return finalMeta;
+}
+
+export async function recordSyncFailure(error) {
+  const stored = (await getMeta('sync')) ?? null;
+  const meta = requestFailedMeta(
+    Date.now(),
+    error,
+    lastSuccessfulFromMeta(stored)
+  );
+  await setMeta('sync', meta);
+  return meta;
 }
 
 export function runSync({ force = false } = {}) {
@@ -317,13 +339,30 @@ export function runSync({ force = false } = {}) {
   activeSync = doRunSync({ force }).finally(() => {
     activeSync = null;
     progress = null;
+    liveStartedAt = null;
   });
   return activeSync;
 }
 
+async function waitForActiveSync() {
+  while (activeSync) {
+    try {
+      await activeSync;
+    } catch {
+      // The superseded sync failed; its data is about to be cleared anyway.
+    }
+  }
+}
+
 export async function replaceViewerData() {
-  await clearStatsData();
-  await deleteMeta('viewer');
+  // Serialize behind any in-flight sync so it cannot resurrect old-account
+  // data after the wipe or be returned instead of the fresh replacement sync.
+  for (;;) {
+    await waitForActiveSync();
+    await clearStatsData();
+    await deleteMeta('viewer');
+    if (!activeSync) break;
+  }
   return runSync({ force: true });
 }
 
@@ -347,6 +386,7 @@ export async function getSyncStatus() {
     };
     return {
       running: true,
+      interrupted: false,
       processed: progress.processed,
       total: progress.total,
       currentTitle: progress.currentTitle,
@@ -354,9 +394,35 @@ export async function getSyncStatus() {
     };
   }
 
-  if (stored && isFreshLock(stored)) {
+  if (activeSync && liveStartedAt !== null) {
+    const meta = {
+      ...(stored || {}),
+      state: 'running',
+      startedAt: liveStartedAt,
+      finishedAt: null,
+      processed: 0,
+      total: 0,
+      currentTitle: null,
+      errorCode: null,
+      errorMessage: null,
+      summary: null,
+      storedViewer: null,
+      currentViewer: null,
+    };
     return {
       running: true,
+      interrupted: false,
+      processed: 0,
+      total: 0,
+      currentTitle: null,
+      meta,
+    };
+  }
+
+  if (stored && stored.state === 'running') {
+    return {
+      running: false,
+      interrupted: true,
       processed: stored.processed ?? 0,
       total: stored.total ?? 0,
       currentTitle: stored.currentTitle ?? null,
@@ -366,6 +432,7 @@ export async function getSyncStatus() {
 
   return {
     running: false,
+    interrupted: false,
     processed: stored?.processed ?? 0,
     total: stored?.total ?? 0,
     currentTitle: stored?.currentTitle ?? null,
