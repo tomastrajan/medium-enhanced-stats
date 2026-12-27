@@ -5,14 +5,16 @@
   "manifest_version": 3,
   "author": "Tomas Trajan <@tomastrajan>",
   "permissions": [
-    "storage"
+    "storage",
+    "alarms"
   ],
   "host_permissions": [
-    "https://medium.com/",
-    "https://cdn-images-1.medium.com/"
+    "https://medium.com/*",
+    "https://cdn-images-1.medium.com/*"
   ],
   "background": {
-    "service_worker": "src/background.js"
+    "service_worker": "src/background.js",
+    "type": "module"
   },
   "content_scripts": [
     {
