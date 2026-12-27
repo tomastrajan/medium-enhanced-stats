@@ -1,70 +1,11 @@
+import { API_URL, legacyRequest } from './shared/medium-api.js';
 import {
-  API_URL,
-  graphqlRequest,
-  legacyRequest,
-} from './shared/medium-api.js';
+  fetchAllStories,
+  fetchViewer,
+  mapStory,
+} from './shared/stats-api.js';
 
-const POSTS_PAGE_SIZE = 50;
-const MAX_POSTS_PAGES = 100;
 const timers = {};
-
-const VIEWER_QUERY = `
-  query ViewerStats {
-    viewer {
-      id
-      username
-      name
-      imageId
-      mediumMemberAt
-      socialStats {
-        followerCount
-      }
-    }
-  }
-`;
-
-const STORY_STATS_QUERY = `
-  query StoryStats($username: ID!, $first: Int!, $after: String!) {
-    user(username: $username) {
-      id
-      postsConnection(
-        first: $first
-        after: $after
-        orderBy: { publishedAt: DESC }
-        filter: { published: true }
-      ) {
-        edges {
-          node {
-            id
-            title
-            uniqueSlug
-            mediumUrl
-            firstPublishedAt
-            readingTime
-            clapCount
-            voterCount
-            responsesCount
-            totalStats {
-              presentations
-              views
-              reads
-            }
-            collection {
-              id
-              name
-              slug
-              domain
-            }
-          }
-        }
-        pageInfo {
-          hasNextPage
-          endCursor
-        }
-      }
-    }
-  }
-`;
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   const { type, postId } = request;
@@ -111,7 +52,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 
 function handleGetTotals() {
   timer('user');
-  return graphqlRequest(VIEWER_QUERY).then(({ viewer }) => {
+  return fetchViewer().then((viewer) => {
     if (!viewer || !viewer.username) {
       throw new Error(
         'Your Medium session was not found. Make sure you are logged in at medium.com.'
@@ -129,8 +70,7 @@ function handleGetTotals() {
         avatar: viewer.imageId,
         mediumMemberAt: viewer.mediumMemberAt,
         isMember: viewer.mediumMemberAt !== 0,
-        followers:
-          (viewer.socialStats && viewer.socialStats.followerCount) || 0,
+        followers: viewer.followers,
         totals: {
           articles: calculateTotals({ value: posts }),
           // Medium no longer exposes stats for responses (the old
@@ -145,51 +85,6 @@ function handleGetTotals() {
       return { user, collections: [] };
     });
   });
-}
-
-function fetchAllStories(username, after = '', stories = [], pages = 0) {
-  if (pages >= MAX_POSTS_PAGES) {
-    return Promise.resolve(stories);
-  }
-  return graphqlRequest(STORY_STATS_QUERY, {
-    username,
-    first: POSTS_PAGE_SIZE,
-    after,
-  }).then(({ user }) => {
-    const connection = user && user.postsConnection;
-    const edges = (connection && connection.edges) || [];
-    const nextStories = stories.concat(edges.map((edge) => edge.node));
-    const pageInfo = connection && connection.pageInfo;
-    if (pageInfo && pageInfo.hasNextPage) {
-      return fetchAllStories(
-        username,
-        pageInfo.endCursor,
-        nextStories,
-        pages + 1
-      );
-    }
-    return nextStories;
-  });
-}
-
-function mapStory(story) {
-  const stats = story.totalStats || {};
-  return {
-    postId: story.id,
-    title: story.title,
-    slug: story.uniqueSlug,
-    mediumUrl: story.mediumUrl,
-    firstPublishedAt: story.firstPublishedAt,
-    readingTime: story.readingTime,
-    views: stats.views || 0,
-    reads: stats.reads || 0,
-    presentations: stats.presentations || 0,
-    syndicatedViews: 0,
-    upvotes: story.voterCount || 0,
-    claps: story.clapCount || 0,
-    responsesCount: story.responsesCount || 0,
-    collection: story.collection || null,
-  };
 }
 
 function handleGetPostStats(postId) {
