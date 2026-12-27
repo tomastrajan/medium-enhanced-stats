@@ -28,7 +28,7 @@ After pulling new changes (or re-downloading the ZIP), rebuild the dashboard wit
 
 ## Firefox and Safari
 
-The root `manifest.json` targets Chrome by default (unpacked from the project root, as above). Builds for Firefox and Safari are generated into `dist/`, and both need the dashboard build first:
+The root `manifest.json` targets Chrome by default (unpacked from the project root, as above) and requires Chrome 121+ (earlier Chrome versions refuse an MV3 manifest that contains `background.scripts`). Builds for Firefox and Safari are generated into `dist/`, and both need the dashboard build first:
 
 ```bash
 pnpm build:dashboard
