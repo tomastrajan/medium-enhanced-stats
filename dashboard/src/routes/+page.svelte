@@ -211,7 +211,13 @@
         </button>
       </div>
       {#if activeView === 'stories'}
-        <StoriesView {summaries} />
+        <StoriesView
+          {summaries}
+          {metric}
+          {includeInactive}
+          onMetricChange={(m) => (metric = m)}
+          onIncludeInactiveChange={(v) => (includeInactive = v)}
+        />
       {:else}
         <p class="placeholder">By day view</p>
       {/if}
