@@ -7,6 +7,25 @@ Get it at [Chrome Web Store](https://chrome.google.com/webstore/detail/medium-en
 
 ![Medium Enhanced Stats](https://raw.githubusercontent.com/tomastrajan/medium-enhanced-stats/master/assets/screen3.png)
 
+## Loading the extension locally
+
+You can load the extension unpacked from source instead of installing it from the Chrome Web Store. The steps are the same for a cloned repo or a downloaded ZIP:
+
+1. Get the source:
+   - Clone the repo (`git clone https://github.com/tomastrajan/medium-enhanced-stats.git`, or your fork), or
+   - Download the ZIP from GitHub (**Code → Download ZIP**) and extract it.
+2. In the project root (the folder containing `manifest.json`), install dependencies and build the dashboard page:
+   ```bash
+   pnpm install
+   pnpm --dir dashboard install
+   pnpm build:dashboard
+   ```
+   This requires [Node.js](https://nodejs.org) and [pnpm](https://pnpm.io). `dashboard/build/` is generated locally and not committed, so this build step is required before loading the extension.
+3. Open `chrome://extensions` in Chrome, enable **Developer mode** (top right), click **Load unpacked**, and select the project root folder (the one with `manifest.json`).
+4. Make sure you are logged into [medium.com](https://medium.com) in the same browser profile, then click the extension icon in the toolbar.
+
+After pulling new changes (or re-downloading the ZIP), rebuild the dashboard with `pnpm build:dashboard` if it changed, and click the reload icon on the extension card in `chrome://extensions`.
+
 ## Traffic dashboard
 
 Open the popup and click **Open traffic dashboard** to see per-article traffic over time:
