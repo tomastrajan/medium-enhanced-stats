@@ -4,8 +4,12 @@ import {
   fetchViewer,
   mapStory,
 } from './shared/stats-api.js';
+import { runSync, getSyncStatus, replaceViewerData } from './sync.js';
 
 const timers = {};
+const SYNC_ALARM_NAME = 'mes-sync-daily-stats';
+const SYNC_ALARM_PERIOD_MINUTES = 360;
+const KEEPALIVE_INTERVAL_MS = 20000;
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   const { type, postId } = request;
@@ -24,6 +28,18 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     respond(handleGetNotifications(), sendResponse);
   }
 
+  if (type === 'SYNC_NOW') {
+    respond(withKeepAlive(runSync({ force: true })), sendResponse);
+  }
+
+  if (type === 'GET_SYNC_STATUS') {
+    respond(getSyncStatus(), sendResponse);
+  }
+
+  if (type === 'REPLACE_VIEWER') {
+    respond(withKeepAlive(replaceViewerData()), sendResponse);
+  }
+
   return true; // enable async sendResponse
 });
 
@@ -39,14 +55,45 @@ function respond(promise, sendResponse) {
   );
 }
 
+function withKeepAlive(promise) {
+  if (typeof chrome.runtime.getPlatformInfo !== 'function') {
+    return promise;
+  }
+  const interval = setInterval(() => {
+    chrome.runtime.getPlatformInfo();
+  }, KEEPALIVE_INTERVAL_MS);
+  return promise.finally(() => clearInterval(interval));
+}
+
+function ensureSyncAlarm() {
+  chrome.alarms.create(SYNC_ALARM_NAME, {
+    periodInMinutes: SYNC_ALARM_PERIOD_MINUTES,
+  });
+}
+
 chrome.runtime.onInstalled.addListener((details) => {
-  if (['install', 'update'].includes(details.reason)) {
+  const isInstallOrUpdate = ['install', 'update'].includes(details.reason);
+  if (isInstallOrUpdate) {
     const feedbackFormId =
       '1FAIpQLSdItN10f-8zD6amnFu-WfjTB8rq_ACeHW3r-WRse0N620-UNQ';
     const feedbackFormUrl = `https://docs.google.com/forms/d/e/${feedbackFormId}/viewform`;
     if (chrome.runtime.setUninstallURL) {
       chrome.runtime.setUninstallURL(feedbackFormUrl);
     }
+  }
+  ensureSyncAlarm();
+  if (isInstallOrUpdate) {
+    withKeepAlive(runSync());
+  }
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  ensureSyncAlarm();
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm && alarm.name === SYNC_ALARM_NAME) {
+    withKeepAlive(runSync());
   }
 });
 

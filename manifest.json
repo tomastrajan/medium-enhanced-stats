@@ -5,7 +5,8 @@
   "manifest_version": 3,
   "author": "Tomas Trajan <@tomastrajan>",
   "permissions": [
-    "storage"
+    "storage",
+    "alarms"
   ],
   "host_permissions": [
     "https://medium.com/*",

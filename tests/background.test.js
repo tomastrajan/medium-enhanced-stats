@@ -1,45 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
-let importCounter = 0;
-
-async function withSilencedConsole(fn) {
-  const originalLog = console.log;
-  const originalError = console.error;
-  console.log = () => {};
-  console.error = () => {};
-  try {
-    return await fn();
-  } finally {
-    console.log = originalLog;
-    console.error = originalError;
-  }
-}
-
-async function loadBackground(fetchImpl) {
-  let onMessage;
-  globalThis.fetch = fetchImpl;
-  globalThis.self = { performance: globalThis.performance };
-  globalThis.chrome = {
-    runtime: {
-      onMessage: { addListener: (fn) => { onMessage = fn; } },
-      onInstalled: { addListener: () => {} },
-      setUninstallURL: () => {},
-    },
-  };
-  await withSilencedConsole(() =>
-    import(`../src/background.js?test=${++importCounter}`)
-  );
-  return {
-    sendMessage: (message) =>
-      withSilencedConsole(
-        () =>
-          new Promise((resolve) => {
-            onMessage(message, {}, resolve);
-          })
-      ),
-  };
-}
+import { loadBackground } from './helpers/load-background.js';
 
 function jsonResponse(payload) {
   return Promise.resolve({
@@ -169,7 +130,7 @@ test('GET_TOTALS fetches viewer + paginated stories via GraphQL and computes tot
     throw new Error(`Unexpected query: ${body.query}`);
   };
 
-  const background = await loadBackground(fetchImpl);
+  const background = await loadBackground({ fetchImpl });
   const response = await background.sendMessage({ type: 'GET_TOTALS' });
 
   assert.equal(calls.length, 3);
@@ -240,9 +201,9 @@ test('GET_TOTALS fetches viewer + paginated stories via GraphQL and computes tot
 });
 
 test('GET_TOTALS reports an error when Medium has no logged-in viewer', async () => {
-  const background = await loadBackground(() =>
-    jsonResponse({ data: { viewer: null } })
-  );
+  const background = await loadBackground({
+    fetchImpl: () => jsonResponse({ data: { viewer: null } }),
+  });
   const response = await background.sendMessage({ type: 'GET_TOTALS' });
   assert.match(response.error, /session/i);
 });
@@ -255,15 +216,16 @@ test('GET_TOTALS reports GraphQL request failures instead of hanging', async () 
       json: () => Promise.resolve({}),
       text: () => Promise.resolve(''),
     });
-  const background = await loadBackground(failingFetch);
+  const background = await loadBackground({ fetchImpl: failingFetch });
   const response = await background.sendMessage({ type: 'GET_TOTALS' });
   assert.match(response.error, /status 500/);
 });
 
 test('GET_TOTALS reports GraphQL validation errors instead of hanging', async () => {
-  const background = await loadBackground(() =>
-    jsonResponse({ errors: [{ message: 'Cannot query field "foo"' }] })
-  );
+  const background = await loadBackground({
+    fetchImpl: () =>
+      jsonResponse({ errors: [{ message: 'Cannot query field "foo"' }] }),
+  });
   const response = await background.sendMessage({ type: 'GET_TOTALS' });
   assert.equal(response.error, 'Cannot query field "foo"');
 });
@@ -294,7 +256,7 @@ test('GET_NOTIFICATIONS still parses the legacy prefixed response', async () => 
     }
     throw new Error(`Unexpected url: ${url}`);
   };
-  const background = await loadBackground(fetchImpl);
+  const background = await loadBackground({ fetchImpl });
   const response = await background.sendMessage({ type: 'GET_NOTIFICATIONS' });
   assert.deepEqual(plain(response), { response: 1, fan: 1 });
   assert.equal(urls.length, 2);
@@ -302,9 +264,9 @@ test('GET_NOTIFICATIONS still parses the legacy prefixed response', async () => 
 });
 
 test('legacy requests reject HTML pages (e.g. removed /me/stats endpoint)', async () => {
-  const background = await loadBackground(() =>
-    textResponse('<!DOCTYPE html><html></html>')
-  );
+  const background = await loadBackground({
+    fetchImpl: () => textResponse('<!DOCTYPE html><html></html>'),
+  });
   const response = await background.sendMessage({ type: 'GET_NOTIFICATIONS' });
   assert.match(response.error, /Unexpected response from Medium/);
 });
