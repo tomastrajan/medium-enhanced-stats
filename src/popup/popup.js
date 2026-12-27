@@ -56,9 +56,15 @@ $buttonRefreshStats.addEventListener('click', () => {
 init();
 
 function init() {
+  $body.classList.remove('error');
   $body.classList.add('loading');
   $chartProgress.setAttribute('stroke-dasharray', `0 100`);
   chrome.runtime.sendMessage({ type: 'GET_TOTALS'}, {}, response => {
+    const error = chrome.runtime.lastError;
+    if (error || !response || response.error || !response.user) {
+      showLoadError(error ? error.message : response && response.error);
+      return;
+    }
     data = response;
     updateUserSelector(data);
     updateUI(data.user);
@@ -66,10 +72,28 @@ function init() {
   });
 }
 
+function showLoadError(message) {
+  console.error('Medium Enhanced Stats - failed to load stats:', message);
+  $body.classList.remove('loading');
+  $body.classList.add('error');
+  const $errorDetail = document.querySelector('.error-message .error-detail');
+  if ($errorDetail) {
+    $errorDetail.textContent = message || '';
+  }
+}
+
 function updateUI(account) {
   accoundData = account;
   updateStatsTable('articles', account.totals.articles);
-  updateStatsTable('responses', account.totals.responses);
+  const responses = account.totals.responses;
+  const $responsesRow = $table.querySelector('tr.responses');
+  const hasResponses = responses && responses.items > 0;
+  if ($responsesRow) {
+    $responsesRow.style.display = hasResponses ? '' : 'none';
+  }
+  if (hasResponses) {
+    updateStatsTable('responses', responses);
+  }
   updateChart(account.totals, account.id);
   updateUser(account.name, account.avatar, account.followers, account.isMember);
 }
