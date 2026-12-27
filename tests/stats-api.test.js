@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchPostDailyStats, fetchViewer, fetchAllStories } from '../src/shared/stats-api.js';
+import { fetchPostDailyStats, fetchPostHourlyStats, fetchViewer, fetchAllStories } from '../src/shared/stats-api.js';
 
 test('fetchPostDailyStats sends postStatsDailyBundleInput and returns buckets', async () => {
   let captured;
@@ -38,4 +38,23 @@ test('fetchAllStories follows pageInfo cursors', async () => {
     { username: 'ion-utale', first: 50, after: '' },
     { username: 'ion-utale', first: 50, after: 'c1' },
   ]);
+});
+
+test('fetchPostHourlyStats sends postId/startAt/endAt and returns hourly buckets', async () => {
+  let captured;
+  globalThis.fetch = async (url, options) => {
+    captured = { url, body: JSON.parse(options.body) };
+    return { ok: true, json: async () => ({ data: { post: { hourlyStats: [{ collectedAt: 3600000, views: 3, internalReferrerViews: 1 }] } } }) };
+  };
+  const buckets = await fetchPostHourlyStats('a1', 0, 7200000);
+  assert.equal(captured.url, 'https://medium.com/_/graphql');
+  assert.deepEqual(captured.body.variables, { postId: 'a1', startAt: 0, endAt: 7200000 });
+  assert.match(captured.body.query, /PostHourlyStats/);
+  assert.match(captured.body.query, /hourlyStats\(startAt: \$startAt, endAt: \$endAt\)/);
+  assert.deepEqual(buckets, [{ collectedAt: 3600000, views: 3, internalReferrerViews: 1 }]);
+
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ data: { post: null } }) });
+  assert.deepEqual(await fetchPostHourlyStats('a1', 0, 100), []);
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ data: { post: {} } }) });
+  assert.deepEqual(await fetchPostHourlyStats('a1', 0, 100), []);
 });

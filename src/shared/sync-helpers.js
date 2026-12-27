@@ -86,6 +86,61 @@ export function nextWatermark({ previousDay, buckets, lifetime, todayKey }) {
   return next;
 }
 
+const HOUR_MS = 60 * 60 * 1000;
+
+export function toHourStart(timestampMs) {
+  return Math.floor(timestampMs / HOUR_MS) * HOUR_MS;
+}
+
+export function computeHourlySyncWindow({ lastHourlyAt }) {
+  if (lastHourlyAt == null) {
+    return { full: true, fromHour: null, fromMs: 0 };
+  }
+  const fromHour = Math.max(0, lastHourlyAt - 2 * HOUR_MS);
+  return { full: false, fromHour, fromMs: fromHour };
+}
+
+export function mapHourlyBucketsToRows(articleId, buckets, syncedAt) {
+  const rows = [];
+  for (const bucket of buckets || []) {
+    const collectedAt = bucket?.collectedAt;
+    if (!Number.isFinite(collectedAt)) continue;
+    const views = Number.isFinite(bucket.views) ? bucket.views : 0;
+    const internalReferrerViews = Number.isFinite(bucket.internalReferrerViews)
+      ? bucket.internalReferrerViews
+      : 0;
+    if (views === 0 && internalReferrerViews === 0) continue;
+    rows.push({
+      articleId,
+      hourStart: toHourStart(collectedAt),
+      views,
+      internalReferrerViews,
+      syncedAt,
+    });
+  }
+  return rows;
+}
+
+export function getMaxHourlyBucket(buckets) {
+  let max = null;
+  for (const bucket of buckets || []) {
+    const collectedAt = bucket?.collectedAt;
+    if (!Number.isFinite(collectedAt)) continue;
+    if (max === null || collectedAt > max) max = collectedAt;
+  }
+  return max;
+}
+
+export function nextHourlyWatermark({ previousHour, buckets, lifetime, nowMs }) {
+  const maxBucket = getMaxHourlyBucket(buckets);
+  if (maxBucket != null) {
+    return Math.max(previousHour ?? maxBucket, maxBucket);
+  }
+  if (previousHour != null) return previousHour;
+  if ((lifetime?.views ?? 0) === 0) return toHourStart(nowMs);
+  return null;
+}
+
 export function hasStoredDeficit(storedSums, lifetime) {
   const storedViews = storedSums?.views ?? 0;
   const storedReads = storedSums?.reads ?? 0;

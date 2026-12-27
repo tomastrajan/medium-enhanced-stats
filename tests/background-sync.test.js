@@ -19,6 +19,9 @@ function syncFetch(viewerId = 'user-1', stories = [storyNode('p1')]) {
     if (body.query.includes('StoryStats')) {
       return json({ user: { postsConnection: { edges: stories.map((node) => ({ node })), pageInfo: { hasNextPage: false, endCursor: null } } } });
     }
+    if (body.query.includes('PostHourlyStats')) {
+      return json({ post: { hourlyStats: [] } });
+    }
     const input = body.variables.postStatsDailyBundleInput;
     return json({ postStatsDailyBundle: { buckets: input.fromDayStartsAt === 0
       ? [{ dayStartsAt: 1797811200000, membershipType: 'MEMBER', readersThatViewedCount: 1, readersThatReadCount: 0, readersThatClappedCount: 0, readersThatRepliedCount: 0, readersThatHighlightedCount: 0, readersThatInitiallyFollowedAuthorFromThisPostCount: 0, readersThatRepostedCount: 0 }]

@@ -2,6 +2,7 @@ import {
   fetchViewer,
   fetchAllStories,
   fetchPostDailyStats,
+  fetchPostHourlyStats,
 } from './shared/stats-api.js';
 import {
   toDayKey,
@@ -11,6 +12,9 @@ import {
   hasStoredDeficit,
   toArticleBase,
   mapWithConcurrency,
+  computeHourlySyncWindow,
+  mapHourlyBucketsToRows,
+  nextHourlyWatermark,
 } from './shared/sync-helpers.js';
 import {
   getMeta,
@@ -21,6 +25,7 @@ import {
   markMissingArticles,
   getAllArticles,
   replaceArticleWindow,
+  replaceArticleHourWindow,
   getStoredDailySums,
   clearStatsData,
 } from './shared/stats-db.js';
@@ -151,6 +156,7 @@ function mergeArticle(node, existing, now) {
     active: true,
     missingSince: null,
     lastDailyDay: previous.lastDailyDay ?? null,
+    lastHourlyAt: previous.lastHourlyAt ?? null,
     lastSyncedAt: previous.lastSyncedAt ?? null,
     lastError: previous.lastError ?? null,
     needsFullSync: previous.needsFullSync ?? false,
@@ -283,6 +289,30 @@ async function doRunSync({ force }) {
         }
       );
       await reconcileArticle(article, { window, current, syncedAt });
+
+      const hourlyWindow = computeHourlySyncWindow({
+        lastHourlyAt: article.lastHourlyAt,
+        now: syncedAt,
+      });
+      const hourlyBuckets = await fetchPostHourlyStats(
+        article.id,
+        hourlyWindow.fromMs,
+        syncedAt
+      );
+      const hourlyRows = mapHourlyBucketsToRows(article.id, hourlyBuckets, syncedAt);
+      const hourlyWatermark = nextHourlyWatermark({
+        previousHour: article.lastHourlyAt,
+        buckets: hourlyBuckets,
+        lifetime: article.lifetime,
+        nowMs: syncedAt,
+      });
+      await replaceArticleHourWindow(
+        article.id,
+        hourlyWindow.full ? null : hourlyWindow.fromHour,
+        hourlyRows,
+        { lastHourlyAt: hourlyWatermark }
+      );
+
       succeeded += 1;
     } catch (error) {
       failed += 1;

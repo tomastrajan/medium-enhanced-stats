@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   setMeta, getMeta, deleteMeta, upsertArticles, updateArticle, markMissingArticles,
   getAllArticles, getAllDailyStats, replaceArticleWindow, getStoredDailySums,
+  getAllHourlyStats, replaceArticleHourWindow,
   clearStatsData, clearAllData,
 } from '../src/shared/stats-db.js';
 
@@ -16,6 +17,11 @@ const article = (id, extra = {}) => ({
 const row = (articleId, day, membershipType, views = 0, reads = 0) => ({
   articleId, day, membershipType, views, reads, clappers: 0, replies: 0, highlights: 0, follows: 0, reposts: 0, syncedAt: 1,
 });
+
+const hourRow = (articleId, hourStart, views = 1, internalReferrerViews = 0) => ({
+  articleId, hourStart, views, internalReferrerViews, syncedAt: 1,
+});
+const HOUR = 3600000;
 
 beforeEach(async () => { await clearAllData(); });
 
@@ -86,13 +92,68 @@ test('upsertArticles aborts on malformed article leaving earlier puts uncommitte
   assert.equal(articles[0].title, 'T a1');
 });
 
+test('replaceArticleHourWindow(null) replaces full hourly history for one article', async () => {
+  await upsertArticles([article('a1'), article('a2')]);
+  const base = 1797811200000;
+  await replaceArticleHourWindow('a1', null, [hourRow('a1', base, 5), hourRow('a2', base, 9)], {});
+  const after = await replaceArticleHourWindow(
+    'a1', null, [hourRow('a1', base + 2 * HOUR, 7, 1)], { lastHourlyAt: base + 2 * HOUR },
+  );
+  assert.equal(after.lastHourlyAt, base + 2 * HOUR);
+  const rows = await getAllHourlyStats();
+  assert.deepEqual(
+    rows.map((r) => `${r.articleId}@${r.hourStart}:${r.views}:${r.internalReferrerViews}`).sort(),
+    [`a1@${base + 2 * HOUR}:7:1`, `a2@${base}:9:0`],
+  );
+  await assert.rejects(() => replaceArticleHourWindow('missing', null, [], {}), /Article not found: missing/);
+});
+
+test('replaceArticleHourWindow(fromHour) deletes only rows from fromHour onward', async () => {
+  await upsertArticles([article('a1')]);
+  const base = 1797811200000;
+  await replaceArticleHourWindow('a1', null, [
+    hourRow('a1', base, 1), hourRow('a1', base + HOUR, 2), hourRow('a1', base + 3 * HOUR, 5),
+  ], {});
+  const updated = await replaceArticleHourWindow(
+    'a1', base + 2 * HOUR, [hourRow('a1', base + 3 * HOUR, 6), hourRow('a1', base + 4 * HOUR, 8)],
+    { lastHourlyAt: base + 4 * HOUR },
+  );
+  assert.equal(updated.lastHourlyAt, base + 4 * HOUR);
+  const rows = (await getAllHourlyStats()).sort((a, b) => a.hourStart - b.hourStart);
+  assert.deepEqual(rows.map((r) => `${r.hourStart}:${r.views}`), [
+    `${base}:1`, `${base + HOUR}:2`, `${base + 3 * HOUR}:6`, `${base + 4 * HOUR}:8`,
+  ]);
+});
+
+test('replaceArticleHourWindow aborts on malformed row without partial delete or patch', async () => {
+  await upsertArticles([article('a1')]);
+  const base = 1797811200000;
+  await replaceArticleHourWindow('a1', null, [hourRow('a1', base, 2), hourRow('a1', base + HOUR, 5)], {
+    lastHourlyAt: base + HOUR,
+  });
+  const bad = { articleId: 'a1', views: 9 }; // missing hourStart key
+  await assert.rejects(() => replaceArticleHourWindow('a1', null, [bad], { lastHourlyAt: base + 5 * HOUR }));
+  await assert.rejects(() => replaceArticleHourWindow(
+    'a1', base + HOUR, [hourRow('a1', base + 2 * HOUR, 1), bad], { lastHourlyAt: base + 5 * HOUR },
+  ));
+  const rows = (await getAllHourlyStats()).sort((a, b) => a.hourStart - b.hourStart);
+  assert.deepEqual(rows.map((r) => `${r.hourStart}:${r.views}`), [`${base}:2`, `${base + HOUR}:5`]);
+  assert.equal((await getAllArticles())[0].lastHourlyAt, base + HOUR);
+});
+
 test('clearStatsData keeps meta, clearAllData clears everything', async () => {
   await setMeta('viewer', { id: 'u1' });
   await upsertArticles([article('a1')]);
+  await replaceArticleHourWindow('a1', null, [hourRow('a1', 1797811200000, 3)], {});
   await clearStatsData();
   assert.equal((await getAllArticles()).length, 0);
+  assert.equal((await getAllHourlyStats()).length, 0);
   assert.deepEqual(await getMeta('viewer'), { id: 'u1' });
+
+  await upsertArticles([article('a1')]);
+  await replaceArticleHourWindow('a1', null, [hourRow('a1', 1797811200000, 3)], {});
   await clearAllData();
   assert.equal(await getMeta('viewer'), undefined);
   assert.equal((await getAllDailyStats()).length, 0);
+  assert.equal((await getAllHourlyStats()).length, 0);
 });

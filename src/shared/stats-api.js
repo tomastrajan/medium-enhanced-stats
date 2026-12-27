@@ -79,6 +79,18 @@ export const POST_DAILY_STATS_QUERY = `
   }
 `;
 
+export const POST_HOURLY_STATS_QUERY = `
+  query PostHourlyStats($postId: ID!, $startAt: Long!, $endAt: Long!) {
+    post(id: $postId) {
+      hourlyStats(startAt: $startAt, endAt: $endAt) {
+        collectedAt
+        views
+        internalReferrerViews
+      }
+    }
+  }
+`;
+
 export function fetchViewer() {
   return graphqlRequest(VIEWER_QUERY).then(({ viewer }) => {
     if (!viewer) {
@@ -152,4 +164,12 @@ export function fetchPostDailyStats(postId, fromMs, toMs) {
     const bundle = data && data.postStatsDailyBundle;
     return (bundle && bundle.buckets) || [];
   });
+}
+
+export function fetchPostHourlyStats(postId, fromMs, toMs) {
+  return graphqlRequest(POST_HOURLY_STATS_QUERY, {
+    postId,
+    startAt: fromMs,
+    endAt: toMs,
+  }).then((data) => (data && data.post && data.post.hourlyStats) || []);
 }

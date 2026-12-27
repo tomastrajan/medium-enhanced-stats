@@ -4,6 +4,8 @@ import {
   toDayKey, subtractDays, dayKeyToUtcMs, computeSyncWindow,
   mapDailyBucketsToRows, getMaxBucketDay, nextWatermark, hasStoredDeficit,
   toArticleBase, mapWithConcurrency,
+  toHourStart, computeHourlySyncWindow, mapHourlyBucketsToRows,
+  getMaxHourlyBucket, nextHourlyWatermark,
 } from '../src/shared/sync-helpers.js';
 
 const bucket = (overrides = {}) => ({
@@ -93,4 +95,75 @@ test('mapWithConcurrency respects limit and preserves order', async () => {
   });
   assert.deepEqual(result, [2, 4, 6, 8, 10]);
   assert.equal(maxActive, 2);
+});
+
+const HOUR = 3600000;
+const hourBucket = (collectedAt, overrides = {}) => ({
+  collectedAt, views: 0, internalReferrerViews: 0, ...overrides,
+});
+
+test('toHourStart floors timestamps to the UTC hour', () => {
+  assert.equal(toHourStart(0), 0);
+  assert.equal(toHourStart(1797811200000 + 1234567), 1797811200000);
+  assert.equal(toHourStart(1797811200000 + HOUR - 1), 1797811200000);
+  assert.equal(toHourStart(1797811200000 + HOUR), 1797811200000 + HOUR);
+});
+
+test('computeHourlySyncWindow: full for first sync, else 2h rewind clamped at 0', () => {
+  assert.deepEqual(computeHourlySyncWindow({ lastHourlyAt: null, now: 1798360000000 }),
+    { full: true, fromHour: null, fromMs: 0 });
+  assert.deepEqual(computeHourlySyncWindow({ lastHourlyAt: 1797811200000, now: 1798360000000 }),
+    { full: false, fromHour: 1797811200000 - 2 * HOUR, fromMs: 1797811200000 - 2 * HOUR });
+  assert.deepEqual(computeHourlySyncWindow({ lastHourlyAt: HOUR, now: 1798360000000 }),
+    { full: false, fromHour: 0, fromMs: 0 });
+});
+
+test('mapHourlyBucketsToRows floors hours, skips zero buckets and malformed entries', () => {
+  const base = 1797811200000;
+  const rows = mapHourlyBucketsToRows('a1', [
+    hourBucket(base + 1234, { views: 5, internalReferrerViews: 2 }),
+    hourBucket(base + HOUR + 59, { views: 0, internalReferrerViews: 3 }),
+    hourBucket(base + 2 * HOUR, { views: 0, internalReferrerViews: 0 }),
+    hourBucket('not-a-number', { views: 9 }),
+    hourBucket(base + 3 * HOUR, { views: null, internalReferrerViews: undefined }),
+    hourBucket(base + 4 * HOUR, { views: NaN, internalReferrerViews: 1 }),
+    null,
+  ], 999);
+  assert.deepEqual(rows, [
+    { articleId: 'a1', hourStart: base, views: 5, internalReferrerViews: 2, syncedAt: 999 },
+    { articleId: 'a1', hourStart: base + HOUR, views: 0, internalReferrerViews: 3, syncedAt: 999 },
+    { articleId: 'a1', hourStart: base + 4 * HOUR, views: 0, internalReferrerViews: 1, syncedAt: 999 },
+  ]);
+  assert.deepEqual(mapHourlyBucketsToRows('a1', null, 1), []);
+});
+
+test('getMaxHourlyBucket returns the latest finite collectedAt', () => {
+  const base = 1797811200000;
+  assert.equal(getMaxHourlyBucket([]), null);
+  assert.equal(getMaxHourlyBucket(null), null);
+  assert.equal(getMaxHourlyBucket([
+    hourBucket(base + 2 * HOUR), hourBucket(base), hourBucket('bad'), hourBucket(base + HOUR),
+  ]), base + 2 * HOUR);
+});
+
+test('nextHourlyWatermark advances, holds previous, and handles empty first syncs', () => {
+  const base = 1797811200000;
+  assert.equal(nextHourlyWatermark({
+    previousHour: base, buckets: [hourBucket(base + 2 * HOUR)], lifetime: { views: 5 }, nowMs: base + 5 * HOUR,
+  }), base + 2 * HOUR);
+  assert.equal(nextHourlyWatermark({
+    previousHour: base + 4 * HOUR, buckets: [hourBucket(base + 2 * HOUR)], lifetime: { views: 5 }, nowMs: base + 5 * HOUR,
+  }), base + 4 * HOUR);
+  assert.equal(nextHourlyWatermark({
+    previousHour: null, buckets: [hourBucket(base + 2 * HOUR)], lifetime: { views: 5 }, nowMs: base + 5 * HOUR,
+  }), base + 2 * HOUR);
+  assert.equal(nextHourlyWatermark({
+    previousHour: base, buckets: [], lifetime: { views: 5 }, nowMs: base + 5 * HOUR,
+  }), base);
+  assert.equal(nextHourlyWatermark({
+    previousHour: null, buckets: [], lifetime: { views: 0 }, nowMs: base + 5 * HOUR + 123,
+  }), base + 5 * HOUR);
+  assert.equal(nextHourlyWatermark({
+    previousHour: null, buckets: [], lifetime: { views: 5 }, nowMs: base + 5 * HOUR,
+  }), null);
 });

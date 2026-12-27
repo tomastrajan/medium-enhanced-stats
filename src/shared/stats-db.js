@@ -1,10 +1,12 @@
 export const DB_NAME = 'medium-enhanced-stats';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 const META_STORE = 'meta';
 const ARTICLES_STORE = 'articles';
 const STATS_STORE = 'daily_stats';
 const ARTICLE_DAY_INDEX = 'by_article_day';
+const HOURLY_STORE = 'hourly_stats';
+const ARTICLE_HOUR_INDEX = 'by_article_hour';
 const MAX_KEY = '\uffff';
 const SUM_FIELDS = ['views', 'reads', 'clappers', 'replies', 'highlights', 'follows', 'reposts'];
 
@@ -81,6 +83,12 @@ export function openStatsDb() {
           keyPath: ['articleId', 'day', 'membershipType'],
         });
         store.createIndex(ARTICLE_DAY_INDEX, ['articleId', 'day']);
+      }
+      if (!db.objectStoreNames.contains(HOURLY_STORE)) {
+        const store = db.createObjectStore(HOURLY_STORE, {
+          keyPath: ['articleId', 'hourStart'],
+        });
+        store.createIndex(ARTICLE_HOUR_INDEX, ['articleId', 'hourStart']);
       }
     };
     request.onsuccess = () => {
@@ -177,6 +185,12 @@ export async function getAllDailyStats() {
   return requestToPromise(tx.objectStore(STATS_STORE).getAll());
 }
 
+export async function getAllHourlyStats() {
+  const db = await openStatsDb();
+  const tx = db.transaction(HOURLY_STORE, 'readonly');
+  return requestToPromise(tx.objectStore(HOURLY_STORE).getAll());
+}
+
 export async function replaceArticleWindow(articleId, fromDay, rows, patch) {
   const db = await openStatsDb();
   return runTx(db, [STATS_STORE, ARTICLES_STORE], async (tx) => {
@@ -191,6 +205,30 @@ export async function replaceArticleWindow(articleId, fromDay, rows, patch) {
     await deleteByCursor(statsStore.index(ARTICLE_DAY_INDEX), articleIdRange(articleId, fromDay));
 
     for (const row of rows || []) statsStore.put(row);
+
+    const updated = { ...existing, ...patch, id: existing.id };
+    articlesStore.put(updated);
+    return updated;
+  });
+}
+
+export async function replaceArticleHourWindow(articleId, fromHour, rows, patch) {
+  const db = await openStatsDb();
+  return runTx(db, [HOURLY_STORE, ARTICLES_STORE], async (tx) => {
+    const hourlyStore = tx.objectStore(HOURLY_STORE);
+    const articlesStore = tx.objectStore(ARTICLES_STORE);
+
+    const existing = await requestToPromise(articlesStore.get(articleId));
+    if (!existing) {
+      throw new Error(`Article not found: ${articleId}`);
+    }
+
+    await deleteByCursor(
+      hourlyStore.index(ARTICLE_HOUR_INDEX),
+      articleIdRange(articleId, fromHour)
+    );
+
+    for (const row of rows || []) hourlyStore.put(row);
 
     const updated = { ...existing, ...patch, id: existing.id };
     articlesStore.put(updated);
@@ -215,17 +253,19 @@ export async function getStoredDailySums(articleId) {
 
 export async function clearStatsData() {
   const db = await openStatsDb();
-  await runTx(db, [ARTICLES_STORE, STATS_STORE], (tx) => {
+  await runTx(db, [ARTICLES_STORE, STATS_STORE, HOURLY_STORE], (tx) => {
     tx.objectStore(ARTICLES_STORE).clear();
     tx.objectStore(STATS_STORE).clear();
+    tx.objectStore(HOURLY_STORE).clear();
   });
 }
 
 export async function clearAllData() {
   const db = await openStatsDb();
-  await runTx(db, [META_STORE, ARTICLES_STORE, STATS_STORE], (tx) => {
+  await runTx(db, [META_STORE, ARTICLES_STORE, STATS_STORE, HOURLY_STORE], (tx) => {
     tx.objectStore(META_STORE).clear();
     tx.objectStore(ARTICLES_STORE).clear();
     tx.objectStore(STATS_STORE).clear();
+    tx.objectStore(HOURLY_STORE).clear();
   });
 }

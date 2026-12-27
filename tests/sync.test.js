@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clearAllData, setMeta, getMeta, upsertArticles, getAllArticles, getAllDailyStats,
+  clearAllData, setMeta, getMeta, upsertArticles, getAllArticles, getAllDailyStats, getAllHourlyStats,
 } from '../src/shared/stats-db.js';
 import { runSync, getSyncStatus, replaceViewerData, recordSyncFailure, SYNC_THROTTLE_MS, STALE_LOCK_MS } from '../src/sync.js';
 
@@ -19,8 +19,8 @@ const bucket = (dayMs, membershipType, views, reads) => ({
 });
 const json = (data) => ({ ok: true, status: 200, json: async () => ({ data }) });
 
-function createFetchMock({ viewerData = viewer(), stories = [], dailyByPost = {} } = {}) {
-  const calls = { viewer: 0, stories: 0, daily: [] };
+function createFetchMock({ viewerData = viewer(), stories = [], dailyByPost = {}, hourlyByPost = {} } = {}) {
+  const calls = { viewer: 0, stories: 0, daily: [], hourly: [] };
   const fetchImpl = async (_url, options) => {
     const body = JSON.parse(options.body);
     if (body.query.includes('ViewerStats')) {
@@ -30,6 +30,13 @@ function createFetchMock({ viewerData = viewer(), stories = [], dailyByPost = {}
     if (body.query.includes('StoryStats')) {
       calls.stories++;
       return json({ user: { postsConnection: { edges: stories.map((node) => ({ node })), pageInfo: { hasNextPage: false, endCursor: null } } } });
+    }
+    if (body.query.includes('PostHourlyStats')) {
+      const input = body.variables;
+      calls.hourly.push(input);
+      const handler = hourlyByPost[input.postId];
+      const buckets = typeof handler === 'function' ? await handler(input) : [];
+      return json({ post: { hourlyStats: buckets } });
     }
     if (body.query.includes('postStatsDailyBundle')) {
       const input = body.variables.postStatsDailyBundleInput;
@@ -399,4 +406,134 @@ test('needsFullSync forces full-history window on next sync', async () => {
   globalThis.fetch = mock.fetchImpl;
   await runSync({ force: true });
   assert.equal(mock.calls.daily[0].fromDayStartsAt, 0);
+});
+
+const HOUR = 3600000;
+const hourBucket = (collectedAt, views, internalReferrerViews = 0) => ({ collectedAt, views, internalReferrerViews });
+const hourlyFilter = (buckets) => (input) => buckets.filter((b) => b.collectedAt >= input.startAt && b.collectedAt <= input.endAt);
+
+test('first sync fetches full hourly history, stores views, and leaves daily totals untouched', async () => {
+  const base = 1797811200000;
+  const stories = [storyNode('p1', { totalStats: { presentations: 10, views: 6, reads: 2 } })];
+  const dailyByPost = { p1: () => [bucket(base, 'MEMBER', 5, 2), bucket(base + 86400000, 'NONMEMBER', 1, 0)] };
+  const hourlyByPost = { p1: () => [
+    hourBucket(base + 15 * 60000, 3, 1), hourBucket(base + HOUR, 0, 0),
+    hourBucket(base + 2 * HOUR, 4), hourBucket(base + 3 * HOUR, 7, 2),
+  ] };
+  const before = Date.now();
+  const mock = createFetchMock({ stories, dailyByPost, hourlyByPost });
+  globalThis.fetch = mock.fetchImpl;
+  const meta = await runSync({ force: true });
+  const after = Date.now();
+
+  assert.equal(meta.state, 'done');
+  assert.deepEqual(meta.summary, { succeeded: 1, failed: 0, reconcileMismatch: 0 });
+  assert.equal(mock.calls.hourly.length, 1);
+  assert.deepEqual({ postId: mock.calls.hourly[0].postId, startAt: mock.calls.hourly[0].startAt }, { postId: 'p1', startAt: 0 });
+  assert.ok(mock.calls.hourly[0].endAt >= before && mock.calls.hourly[0].endAt <= after);
+
+  const hourly = (await getAllHourlyStats()).sort((a, b) => a.hourStart - b.hourStart);
+  assert.deepEqual(hourly.map((r) => `${r.articleId}@${r.hourStart}:${r.views}:${r.internalReferrerViews}`), [
+    `p1@${base}:3:1`, `p1@${base + 2 * HOUR}:4:0`, `p1@${base + 3 * HOUR}:7:2`,
+  ]);
+  const article = (await getAllArticles())[0];
+  assert.equal(article.lastHourlyAt, base + 3 * HOUR);
+  assert.equal(article.lastDailyDay, '2026-12-22');
+  assert.equal(article.lifetime.views, 6);
+
+  const daily = await getAllDailyStats();
+  assert.equal(daily.reduce((sum, r) => sum + r.views, 0), 6);
+  assert.equal(daily.reduce((sum, r) => sum + r.reads, 0), 2);
+  assert.ok(daily.every((r) => !('hourStart' in r) && !('internalReferrerViews' in r)));
+  assert.equal(meta.summary.reconcileMismatch, 0);
+});
+
+test('incremental sync rewinds 2 hours and replaces only the hourly window', async () => {
+  const base = 1797811200000;
+  const stories = [storyNode('p1', { totalStats: { presentations: 10, views: 10, reads: 2 } })];
+  const dailyByPost = { p1: () => [bucket(base, 'MEMBER', 10, 2)] };
+  let materialized = [
+    hourBucket(base + HOUR, 1), hourBucket(base + 4 * HOUR, 2), hourBucket(base + 5 * HOUR, 3),
+  ];
+  let mock = createFetchMock({ stories, dailyByPost, hourlyByPost: { p1: hourlyFilter(materialized) } });
+  globalThis.fetch = mock.fetchImpl;
+  assert.equal((await runSync({ force: true })).state, 'done');
+
+  materialized = [
+    hourBucket(base + HOUR, 1), hourBucket(base + 4 * HOUR, 7), hourBucket(base + 5 * HOUR, 5),
+    hourBucket(base + 6 * HOUR, 8),
+  ];
+  mock = createFetchMock({ stories, dailyByPost, hourlyByPost: { p1: hourlyFilter(materialized) } });
+  globalThis.fetch = mock.fetchImpl;
+  const meta = await runSync({ force: true });
+  assert.equal(meta.state, 'done');
+  assert.equal(mock.calls.hourly.length, 1);
+  assert.equal(mock.calls.hourly[0].postId, 'p1');
+  assert.equal(mock.calls.hourly[0].startAt, base + 3 * HOUR);
+  assert.ok(mock.calls.hourly[0].endAt >= mock.calls.hourly[0].startAt);
+  assert.ok(Date.now() - mock.calls.hourly[0].endAt < 60000);
+
+  const hourly = (await getAllHourlyStats()).sort((a, b) => a.hourStart - b.hourStart);
+  assert.deepEqual(hourly.map((r) => `${r.hourStart}:${r.views}`), [
+    `${base + HOUR}:1`, `${base + 4 * HOUR}:7`, `${base + 5 * HOUR}:5`, `${base + 6 * HOUR}:8`,
+  ]);
+  assert.equal((await getAllArticles())[0].lastHourlyAt, base + 6 * HOUR);
+});
+
+test('hourly failure marks only that story failed and keeps prior hourly rows', async () => {
+  const base = 1797811200000;
+  const stories = [
+    storyNode('p1', { totalStats: { presentations: 1, views: 2, reads: 0 } }),
+    storyNode('p2', { totalStats: { presentations: 1, views: 2, reads: 0 } }),
+  ];
+  const dailyByPost = {
+    p1: () => [bucket(base, 'MEMBER', 2, 0)], p2: () => [bucket(base, 'MEMBER', 2, 0)],
+  };
+  let failP2 = false;
+  const hourlyByPost = {
+    p1: () => [hourBucket(base + HOUR, 2)],
+    p2: () => {
+      if (failP2) throw new Error('hourly boom');
+      return [hourBucket(base + HOUR, 2)];
+    },
+  };
+  let mock = createFetchMock({ stories, dailyByPost, hourlyByPost });
+  globalThis.fetch = mock.fetchImpl;
+  assert.equal((await runSync({ force: true })).state, 'done');
+
+  failP2 = true;
+  mock = createFetchMock({ stories, dailyByPost, hourlyByPost });
+  globalThis.fetch = mock.fetchImpl;
+  const meta = await runSync({ force: true });
+  assert.equal(meta.state, 'partial');
+  assert.deepEqual(meta.summary, { succeeded: 1, failed: 1, reconcileMismatch: 0 });
+  const articles = await getAllArticles();
+  assert.equal(articles.find((a) => a.id === 'p1').lastError, null);
+  assert.equal(articles.find((a) => a.id === 'p2').lastError, 'hourly boom');
+  assert.equal(articles.find((a) => a.id === 'p2').lastHourlyAt, base + HOUR);
+  const p2Hourly = (await getAllHourlyStats()).filter((r) => r.articleId === 'p2');
+  assert.deepEqual(p2Hourly.map((r) => `${r.hourStart}:${r.views}`), [`${base + HOUR}:2`]);
+  const p2Daily = (await getAllDailyStats()).filter((r) => r.articleId === 'p2');
+  assert.equal(p2Daily.length, 1);
+  assert.equal(p2Daily[0].views, 2);
+});
+
+test('first sync with zero lifetime views and no hourly buckets advances watermark to current hour', async () => {
+  const mock = createFetchMock({ stories: [storyNode('p1')] });
+  globalThis.fetch = mock.fetchImpl;
+  const before = Date.now();
+  const meta = await runSync({ force: true });
+  assert.equal(meta.state, 'done');
+  const article = (await getAllArticles())[0];
+  assert.equal(article.lastHourlyAt % HOUR, 0);
+  assert.ok(article.lastHourlyAt <= before && article.lastHourlyAt >= before - HOUR);
+  assert.ok(Date.now() - article.lastHourlyAt <= HOUR);
+  assert.equal((await getAllHourlyStats()).length, 0);
+  assert.equal(mock.calls.hourly.length, 1);
+  assert.equal(mock.calls.hourly[0].startAt, 0);
+
+  const next = createFetchMock({ stories: [storyNode('p1')] });
+  globalThis.fetch = next.fetchImpl;
+  assert.equal((await runSync({ force: true })).state, 'done');
+  assert.equal(next.calls.hourly[0].startAt, Math.max(0, article.lastHourlyAt - 2 * HOUR));
 });
