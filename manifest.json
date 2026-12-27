@@ -8,8 +8,8 @@
     "storage"
   ],
   "host_permissions": [
-    "https://medium.com/",
-    "https://cdn-images-1.medium.com/"
+    "https://medium.com/*",
+    "https://cdn-images-1.medium.com/*"
   ],
   "background": {
     "service_worker": "src/background.js"
@@ -30,7 +30,8 @@
         "src/libs/rxjs.js",
         "src/stats/stats-total.js",
         "src/partner/partner.js",
-        "src/notifications/notifications.js"
+        "src/notifications/notifications.js",
+        "src/notifications/indicators.js"
       ]
     }
   ],
