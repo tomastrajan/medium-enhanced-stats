@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDay, type StorySummary } from '../aggregate';
+  import { formatDay, getPeakHour, type StorySummary } from '../aggregate';
 
   let { story }: { story: StorySummary } = $props();
 
@@ -8,6 +8,17 @@
   const TOP = 8;
   const BOTTOM = 150;
   const PLOT_HEIGHT = BOTTOM - TOP;
+
+  const HOURLY_WIDTH = 640;
+  const HOURLY_HEIGHT = 112;
+  const HOURLY_TOP = 6;
+  const HOURLY_BOTTOM = 100;
+  const HOURLY_PLOT_HEIGHT = HOURLY_BOTTOM - HOURLY_TOP;
+  const HOUR_TICKS = [0, 6, 12, 18, 23];
+
+  function formatHour(hour: number): string {
+    return `${String(hour).padStart(2, '0')}:00`;
+  }
 
   const headers = [
     'Day',
@@ -51,6 +62,31 @@
       .join(' ');
 
     return { bars, readPoints };
+  });
+
+  const hourly = $derived.by(() => {
+    const bins = story.hourly ?? [];
+    const total = bins.reduce((sum, bin) => sum + bin.views, 0);
+    const peak = getPeakHour(bins);
+    let max = 0;
+    for (const bin of bins) {
+      if (bin.views > max) max = bin.views;
+    }
+    const slot = HOURLY_WIDTH / 24;
+    const barWidth = slot * 0.68;
+    const scale = max > 0 ? HOURLY_PLOT_HEIGHT / max : 0;
+    const bars = bins.map((bin) => {
+      const height = bin.views * scale;
+      return {
+        hour: bin.hour,
+        views: bin.views,
+        x: bin.hour * slot + (slot - barWidth) / 2,
+        y: HOURLY_BOTTOM - height,
+        width: barWidth,
+        height,
+      };
+    });
+    return { total, peak, peakHour: peak ? peak.hour : null, bars };
   });
 </script>
 
@@ -101,6 +137,45 @@
       </table>
     </div>
   {/if}
+
+  <div class="hourly">
+    <h3>Views by hour of day</h3>
+    {#if hourly.total === 0 || !hourly.peak}
+      <p class="empty">No hourly data in this range.</p>
+    {:else}
+      <p class="breakdown">
+        Most views at {formatHour(hourly.peak.hour)} — {hourly.peak.views} views
+      </p>
+      <p class="breakdown">Hours in your local time zone.</p>
+      <svg
+        class="hourly-chart"
+        role="img"
+        aria-label={`Hourly views for ${story.article.title}`}
+        viewBox="0 0 {HOURLY_WIDTH} {HOURLY_HEIGHT}"
+        preserveAspectRatio="xMidYMid meet"
+      >
+        {#each hourly.bars as bar (bar.hour)}
+          <rect
+            class={bar.hour === hourly.peakHour ? 'hour-bar peak' : 'hour-bar'}
+            x={bar.x}
+            y={bar.y}
+            width={bar.width}
+            height={bar.height}
+          >
+            <title>{formatHour(bar.hour)} — {bar.views} views</title>
+          </rect>
+        {/each}
+      </svg>
+      <div class="hour-ticks" aria-hidden="true">
+        {#each HOUR_TICKS as tick (tick)}
+          <span>{tick}:00</span>
+        {/each}
+      </div>
+    {/if}
+    <p class="breakdown">
+      Hourly data from Medium covers views only; reads are available per day.
+    </p>
+  </div>
 </section>
 
 <style>
@@ -175,5 +250,43 @@
 
   tbody tr:last-child td {
     border-bottom: none;
+  }
+
+  .hourly {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--color-border);
+  }
+
+  h3 {
+    margin: 0;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+
+  .hourly-chart {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 8rem;
+  }
+
+  .hour-bar {
+    fill: var(--color-accent);
+    opacity: 0.45;
+  }
+
+  .hour-bar.peak {
+    opacity: 1;
+  }
+
+  .hour-ticks {
+    display: flex;
+    justify-content: space-between;
+    color: var(--color-muted);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
   }
 </style>

@@ -30,13 +30,15 @@ After pulling new changes (or re-downloading the ZIP), rebuild the dashboard wit
 
 Open the popup and click **Open traffic dashboard** to see per-article traffic over time:
 
-- **Stories** — every article ranked by views (switchable to reads), with a sparkline; expand a story to see its daily chart and a day-by-day table with views, reads, and member split.
+- **Stories** — every article ranked by views (switchable to reads), with a sparkline; expand a story to see its daily chart, a day-by-day table with views, reads, and member split, and a views-by-hour-of-day chart in your local time zone.
 - **By day** — a calendar heatmap of the top stories by views, with per-day views/reads details in each cell's tooltip.
 - Filter by date range, hide inactive stories, and compare summary totals (views, reads, active stories).
 
 Data is stored locally in your browser's IndexedDB under `medium-enhanced-stats`; it is not sent to any third party.
 
-The extension syncs automatically every 6 hours while Chrome is open (automatic syncs are throttled after a recent successful run). Use **Sync now** in the dashboard to refresh immediately. The first sync for each story fetches its full daily history; later syncs normally fetch a short recent window.
+The extension syncs automatically every 6 hours while Chrome is open (automatic syncs are throttled after a recent successful run). Use **Sync now** in the dashboard to refresh immediately. The first sync for each story fetches its full daily history and full hourly view history; later syncs normally fetch short recent windows (a 2-day overlap for daily stats, a 2-hour overlap for hourly stats).
+
+Daily data includes views, reads, and the member/non-member split. Hourly per-story data comes from Medium's `Post.hourlyStats` GraphQL field and provides **views only** — Medium does not expose per-hour reads, so the hour-of-day chart shows views while reads remain daily-only. Hourly views are an independent series and are not added to the daily totals.
 
 ### Development
 

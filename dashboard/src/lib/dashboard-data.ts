@@ -1,10 +1,11 @@
 import {
   getAllArticles,
   getAllDailyStats,
+  getAllHourlyStats,
   getMeta,
   openStatsDb,
 } from '../../../src/shared/stats-db.js';
-import type { Article, DailyRow } from './aggregate';
+import type { Article, DailyRow, HourlyRow } from './aggregate';
 
 export interface Viewer {
   id: string;
@@ -42,6 +43,7 @@ export interface SyncStatus {
 export interface DashboardData {
   articles: Article[];
   dailyStats: DailyRow[];
+  hourlyStats: HourlyRow[];
   viewer: Viewer | null;
   sync: SyncMeta | null;
 }
@@ -58,15 +60,17 @@ function getRuntime(): RuntimeLike | null {
 
 export async function loadDashboardData(): Promise<DashboardData> {
   await openStatsDb();
-  const [articles, dailyStats, viewer, sync] = await Promise.all([
+  const [articles, dailyStats, hourlyStats, viewer, sync] = await Promise.all([
     getAllArticles(),
     getAllDailyStats(),
+    getAllHourlyStats(),
     getMeta('viewer'),
     getMeta('sync'),
   ]);
   return {
     articles: (articles ?? []) as Article[],
     dailyStats: (dailyStats ?? []) as DailyRow[],
+    hourlyStats: (hourlyStats ?? []) as HourlyRow[],
     viewer: (viewer as Viewer | undefined) ?? null,
     sync: (sync as SyncMeta | undefined) ?? null,
   };

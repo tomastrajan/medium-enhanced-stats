@@ -1,4 +1,4 @@
-import { subtractDays } from '../../../src/shared/sync-helpers.js';
+import { subtractDays, toDayKey } from '../../../src/shared/sync-helpers.js';
 
 export type Range = '7' | '30' | '90' | 'all';
 
@@ -16,6 +16,19 @@ export interface DailyRow {
   follows?: number;
   reposts?: number;
   syncedAt?: number;
+}
+
+export interface HourlyRow {
+  articleId: string;
+  hourStart: number;
+  views: number;
+  internalReferrerViews?: number;
+  syncedAt?: number;
+}
+
+export interface HourBin {
+  hour: number;
+  views: number;
 }
 
 export interface Article {
@@ -37,6 +50,7 @@ export interface Article {
   active: boolean;
   missingSince: number | null;
   lastDailyDay: string | null;
+  lastHourlyAt?: number | null;
   lastSyncedAt: number | null;
   lastError: string | null;
   needsFullSync: boolean;
@@ -71,6 +85,7 @@ export interface StorySummary {
   lastActiveDay: string | null;
   series: SeriesPoint[];
   days: DayAggregate[];
+  hourly: HourBin[];
 }
 
 interface HeatmapCell {
@@ -158,6 +173,37 @@ export function aggregateRowsByDay(rows: DailyRow[]): DayAggregate[] {
   );
 }
 
+export function buildHourOfDay(
+  hourlyRows: HourlyRow[],
+  { startDay, endDay }: { startDay: string | null; endDay: string },
+): HourBin[] {
+  const bins: HourBin[] = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    views: 0,
+  }));
+  for (const row of hourlyRows ?? []) {
+    if (!row || !Number.isFinite(row.hourStart)) continue;
+    const day = toDayKey(row.hourStart);
+    const inRange =
+      startDay !== null
+        ? day >= startDay && day <= endDay
+        : day <= endDay;
+    if (!inRange) continue;
+    const hour = new Date(row.hourStart).getHours();
+    bins[hour].views += num(row.views);
+  }
+  return bins;
+}
+
+export function getPeakHour(bins: HourBin[]): HourBin | null {
+  let peak: HourBin | null = null;
+  for (const bin of bins ?? []) {
+    if (!bin || !(bin.views > 0)) continue;
+    if (peak === null || bin.views > peak.views) peak = bin;
+  }
+  return peak;
+}
+
 export function buildStorySummaries(
   articles: Article[],
   rows: DailyRow[],
@@ -165,7 +211,13 @@ export function buildStorySummaries(
     range,
     todayDay,
     includeInactive = false,
-  }: { range: Range; todayDay: string; includeInactive?: boolean },
+    hourlyRows = [],
+  }: {
+    range: Range;
+    todayDay: string;
+    includeInactive?: boolean;
+    hourlyRows?: HourlyRow[];
+  },
 ): StorySummary[] {
   const { startDay, endDay } = getRangeDays(range, todayDay);
   const rowsByArticle = new Map<string, DailyRow[]>();
@@ -180,6 +232,16 @@ export function buildStorySummaries(
     if (!list) {
       list = [];
       rowsByArticle.set(row.articleId, list);
+    }
+    list.push(row);
+  }
+  const hourlyByArticle = new Map<string, HourlyRow[]>();
+  for (const row of hourlyRows ?? []) {
+    if (!row || !Number.isFinite(row.hourStart)) continue;
+    let list = hourlyByArticle.get(row.articleId);
+    if (!list) {
+      list = [];
+      hourlyByArticle.set(row.articleId, list);
     }
     list.push(row);
   }
@@ -233,6 +295,10 @@ export function buildStorySummaries(
       lastActiveDay,
       series,
       days: [...aggregated].reverse(),
+      hourly: buildHourOfDay(hourlyByArticle.get(article.id) ?? [], {
+        startDay,
+        endDay,
+      }),
     });
   }
   return summaries;

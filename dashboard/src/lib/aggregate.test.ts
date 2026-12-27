@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   getRangeDays, formatDay, aggregateRowsByDay, buildStorySummaries,
   sortStorySummaries, getRangeTotals, buildHeatmap,
+  buildHourOfDay, getPeakHour,
 } from './aggregate';
 
 const article = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -92,4 +93,112 @@ it('buildHeatmap caps stories and only includes active days cells', () => {
   expect(heatmap.rows.map((r) => r.article.id)).toEqual(['a2', 'a1']);
   expect(heatmap.days.length).toBe(7);
   expect(heatmap.rows[1].cells).toEqual({ '2026-12-21': { views: 5, reads: 2 }, '2026-12-23': { views: 2, reads: 0 } });
+});
+
+const localMs = (y: number, m: number, d: number, hour: number, minute = 0) =>
+  new Date(y, m - 1, d, hour, minute).getTime();
+const hourRow = (articleId: string, hourStart: number, views: number) => ({
+  articleId, hourStart, views, internalReferrerViews: 0, syncedAt: 1,
+});
+
+it('buildHourOfDay returns 24 zero-filled bins in order', () => {
+  const bins = buildHourOfDay([], { startDay: null, endDay: '2026-12-27' });
+  expect(bins).toHaveLength(24);
+  expect(bins.map((b) => b.hour)).toEqual(Array.from({ length: 24 }, (_, i) => i));
+  expect(bins.every((b) => b.views === 0)).toBe(true);
+});
+
+it('buildHourOfDay sums rows into local hour bins across days', () => {
+  const rows = [
+    hourRow('a1', localMs(2026, 12, 21, 14, 5), 3),
+    hourRow('a1', localMs(2026, 12, 22, 14, 45), 4),
+    hourRow('a1', localMs(2026, 12, 23, 9, 10), 2),
+  ];
+  const bins = buildHourOfDay(rows, { startDay: '2026-12-01', endDay: '2026-12-31' });
+  expect(bins[14].views).toBe(7);
+  expect(bins[9].views).toBe(2);
+  expect(bins.reduce((sum, b) => sum + b.views, 0)).toBe(9);
+  expect(bins.filter((b) => b.views > 0).map((b) => b.hour)).toEqual([9, 14]);
+});
+
+it('buildHourOfDay filters by UTC day key range, including all-time up to endDay', () => {
+  const before = Date.UTC(2026, 11, 20, 10);
+  const inStart = Date.UTC(2026, 11, 21, 0);
+  const inEnd = Date.UTC(2026, 11, 27, 23);
+  const after = Date.UTC(2026, 11, 28, 0);
+  const rows = [
+    hourRow('a1', before, 100), hourRow('a1', inStart, 2),
+    hourRow('a1', inEnd, 5), hourRow('a1', after, 50),
+  ];
+  const bins = buildHourOfDay(rows, { startDay: '2026-12-21', endDay: '2026-12-27' });
+  const expected = new Map<number, number>();
+  for (const [ts, views] of [[inStart, 2], [inEnd, 5]] as const) {
+    const hour = new Date(ts).getHours();
+    expected.set(hour, (expected.get(hour) ?? 0) + views);
+  }
+  for (let hour = 0; hour < 24; hour++) {
+    expect(bins[hour].views).toBe(expected.get(hour) ?? 0);
+  }
+
+  const allBins = buildHourOfDay(rows, { startDay: null, endDay: '2026-12-27' });
+  expect(allBins.reduce((sum, b) => sum + b.views, 0)).toBe(107);
+});
+
+it('buildHourOfDay ignores malformed rows', () => {
+  const bins = buildHourOfDay([
+    hourRow('a1', NaN, 5),
+    hourRow('a1', Infinity, 5),
+    null as unknown as ReturnType<typeof hourRow>,
+    { articleId: 'a1', hourStart: localMs(2026, 12, 21, 7), views: Number.NaN },
+  ], { startDay: null, endDay: '2026-12-31' });
+  expect(bins.reduce((sum, b) => sum + b.views, 0)).toBe(0);
+  expect(bins).toHaveLength(24);
+});
+
+it('getPeakHour picks the highest bin, lowest hour on ties, null when empty', () => {
+  const zero = buildHourOfDay([], { startDay: null, endDay: '2026-12-27' });
+  expect(getPeakHour(zero)).toBeNull();
+  expect(getPeakHour([])).toBeNull();
+
+  const tieBins = zero.map((b) => ({ ...b, views: b.hour === 20 ? 4 : b.hour === 5 ? 4 : b.hour === 9 ? 4 : 0 }));
+  expect(getPeakHour(tieBins)).toEqual({ hour: 5, views: 4 });
+
+  const peakBins = zero.map((b) => ({ ...b, views: b.hour === 14 ? 9 : b.hour === 5 ? 4 : 0 }));
+  expect(getPeakHour(peakBins)).toEqual({ hour: 14, views: 9 });
+});
+
+it('buildStorySummaries adds per-article hourly bins for the range with the same totals', () => {
+  const articles = [article('a1'), article('a2')];
+  const rows = [row('a1', '2026-12-21', 'MEMBER', 5, 2)];
+  const hourlyRows = [
+    hourRow('a1', localMs(2026, 12, 23, 14, 15), 6),
+    hourRow('a1', localMs(2026, 12, 23, 14, 45), 1),
+    hourRow('a1', localMs(2026, 12, 23, 9, 0), 2),
+    hourRow('a1', localMs(2026, 11, 1, 14, 0), 99),
+    hourRow('a2', localMs(2026, 12, 24, 18, 0), 4),
+  ];
+  const summaries = buildStorySummaries(articles, rows, {
+    range: '7', todayDay: '2026-12-27', hourlyRows,
+  });
+  expect(summaries.map((s) => s.article.id)).toEqual(['a1', 'a2']);
+  const [a1, a2] = summaries;
+  expect(a1.views).toBe(5);
+  expect(a1.reads).toBe(2);
+  expect(a1.hourly).toHaveLength(24);
+  expect(a1.hourly[14].views).toBe(7);
+  expect(a1.hourly[9].views).toBe(2);
+  expect(a1.hourly.reduce((sum, b) => sum + b.views, 0)).toBe(9);
+  expect(a2.hourly[18].views).toBe(4);
+  expect(a2.views).toBe(0);
+
+  const all = buildStorySummaries(articles, rows, {
+    range: 'all', todayDay: '2026-12-27', hourlyRows,
+  });
+  expect(all[0].hourly.reduce((sum, b) => sum + b.views, 0)).toBe(108);
+
+  const withoutHourly = buildStorySummaries(articles, rows, {
+    range: '7', todayDay: '2026-12-27',
+  });
+  expect(withoutHourly[0].hourly).toHaveLength(24);
+  expect(withoutHourly[0].hourly.every((b) => b.views === 0)).toBe(true);
 });

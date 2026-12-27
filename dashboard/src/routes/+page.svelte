@@ -8,6 +8,7 @@
     sortStorySummaries,
     type Article,
     type DailyRow,
+    type HourlyRow,
     type Metric,
     type Range,
   } from '../lib/aggregate';
@@ -33,6 +34,7 @@
 
   let articles = $state<Article[]>([]);
   let dailyStats = $state<DailyRow[]>([]);
+  let hourlyStats = $state<HourlyRow[]>([]);
   let viewer = $state<Viewer | null>(null);
   let sync = $state<SyncMeta | null>(null);
   let syncStatus = $state<SyncStatus | null>(null);
@@ -51,7 +53,12 @@
 
   const summaries = $derived(
     sortStorySummaries(
-      buildStorySummaries(articles, dailyStats, { range, todayDay, includeInactive }),
+      buildStorySummaries(articles, dailyStats, {
+        range,
+        todayDay,
+        includeInactive,
+        hourlyRows: hourlyStats,
+      }),
       metric,
     ),
   );
@@ -110,6 +117,7 @@
       const data = await loadDashboardData();
       articles = data.articles ?? [];
       dailyStats = data.dailyStats ?? [];
+      hourlyStats = data.hourlyStats ?? [];
       viewer = data.viewer ?? null;
       sync = data.sync ?? sync;
     } catch {
@@ -182,6 +190,7 @@
       const data = await loadDashboardData();
       articles = data.articles ?? [];
       dailyStats = data.dailyStats ?? [];
+      hourlyStats = data.hourlyStats ?? [];
       viewer = data.viewer ?? null;
       initialSync = data.sync ?? null;
       sync = initialSync;

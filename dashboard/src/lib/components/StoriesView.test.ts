@@ -41,6 +41,30 @@ describe('StoriesView', () => {
     expect(screen.getByRole('img', { name: /daily views and reads for deep dive/i })).toBeInTheDocument();
   });
 
+  it('shows the hourly views breakdown when a story is expanded', async () => {
+    const hourlyRows = [
+      { articleId: 'a1', hourStart: new Date(2026, 11, 23, 14, 15).getTime(), views: 6, internalReferrerViews: 0, syncedAt: 1 },
+      { articleId: 'a1', hourStart: new Date(2026, 11, 23, 9, 0).getTime(), views: 2, internalReferrerViews: 0, syncedAt: 1 },
+    ];
+    const list = buildStorySummaries(
+      [article('a1', 'Deep Dive'), article('a2', 'Quiet Story')],
+      rows, { range: '7', todayDay: '2026-12-27', hourlyRows },
+    );
+    render(StoriesView, { props: { summaries: list, metric: 'views', includeInactive: true, onMetricChange: vi.fn(), onIncludeInactiveChange: vi.fn() } });
+    await fireEvent.click(screen.getByRole('button', { name: /Deep Dive/ }));
+    expect(screen.getByRole('heading', { name: 'Views by hour of day' })).toBeInTheDocument();
+    expect(screen.getByText('Most views at 14:00 — 6 views')).toBeInTheDocument();
+    expect(screen.getByText(/Hours in your local time zone/)).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Hourly views for Deep Dive' })).toBeInTheDocument();
+    expect(screen.getByText('Hourly data from Medium covers views only; reads are available per day.')).toBeInTheDocument();
+    expect(within(screen.getByRole('table')).getByText('Dec 21, 2026')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /daily views and reads for deep dive/i })).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole('button', { name: /Quiet Story/ }));
+    expect(screen.getByText('No hourly data in this range.')).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'Hourly views for Quiet Story' })).not.toBeInTheDocument();
+  });
+
   it('renders an unknown publish date instead of crashing on missing firstPublishedAt', () => {
     const undated = article('a3', 'Undated Story', { firstPublishedAt: null });
     const list = buildStorySummaries([undated], rows, {
